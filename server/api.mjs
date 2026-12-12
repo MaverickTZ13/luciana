@@ -43,6 +43,10 @@ import {
   createPaymentSummary,
   createDirectPaymentVoucher,
 } from "../shared/payment-summary.mjs";
+import {
+  getEmailProviderStatus,
+  sendMonthlyReportEmail,
+} from "./email.mjs";
 
 import {
   cashInput,
@@ -198,6 +202,9 @@ export async function handleRequest(request, env) {
       }
       if (path === "/reports/emails") {
         return json((state.email_reports || []).slice(0, 30));
+      }
+      if (path === "/reports/email-status") {
+        return json(getEmailProviderStatus(env));
       }
       if (path === "/payment-methods") {
         return json(listPaymentMethods(state, user.role));
@@ -364,40 +371,27 @@ export async function handleRequest(request, env) {
       await env.BUCKET.put(key, pdfBytes, {
         httpMetadata: { contentType: "application/pdf" },
       });
+      const paidCount = monthBills.filter((b) => b.status === "Pagado").length;
+      const unpaidCount = monthBills.length - paidCount;
       let deliveryMode = "local_simulated";
-      let statusLabel = "Enviado por correo (entorno local)";
+      let statusLabel = "Archivado (sin API de correo configurada)";
       let providerId = null;
-      if (env.RESEND_API_KEY) {
-        const base64Pdf = Buffer.from(pdfBytes).toString("base64");
-        const fromAddress =
-          env.EMAIL_FROM || "Luciana Gestión de Pagos <onboarding@resend.dev>";
-        const paidCount = monthBills.filter((b) => b.status === "Pagado").length;
-        const unpaidCount = monthBills.length - paidCount;
-        const mailRes = await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${env.RESEND_API_KEY}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            from: fromAddress,
-            to: [req.email],
-            subject: `Luciana · Reporte mensual de deudas (${req.month})`,
-            html: `<p>Hola,</p><p>Adjuntamos el reporte mensual en PDF correspondiente al periodo <strong>${req.month}</strong>.</p><p>Resumen: ${monthBills.length} deudas registradas (${paidCount} pagadas y ${unpaidCount} pendientes/vencidas).</p><p>— Luciana Gestión de Pagos</p>`,
-            attachments: [{ filename, content: base64Pdf }],
-          }),
+      try {
+        const sent = await sendMonthlyReportEmail(env, {
+          to: req.email,
+          month: req.month,
+          filename,
+          pdfBytes,
+          totalCount: monthBills.length,
+          paidCount,
+          unpaidCount,
         });
-        if (!mailRes.ok) {
-          await env.BUCKET.delete(key);
-          fail(
-            "No se pudo enviar el correo mediante el proveedor configurado. Verifica el remitente o la clave API.",
-            502,
-          );
-        }
-        const mailData = await mailRes.json().catch(() => ({}));
-        deliveryMode = "email_api";
-        statusLabel = "Enviado al correo";
-        providerId = mailData.id || null;
+        deliveryMode = sent.deliveryMode;
+        statusLabel = sent.statusLabel;
+        providerId = sent.providerId;
+      } catch (err) {
+        await env.BUCKET.delete(key);
+        throw err;
       }
       try {
         const record = await mutateState(env.DB, (s) => {

@@ -23,6 +23,12 @@ export function MonthlyReportEmailModal({
   const [error, setError] = useState("");
   const [lastSent, setLastSent] = useState<EmailReportRecord | null>(null);
   const [history, setHistory] = useState<EmailReportRecord[]>([]);
+  const [providerStatus, setProviderStatus] = useState<{
+    configured: boolean;
+    provider: string;
+    label: string;
+    sender: string;
+  } | null>(null);
 
   const monthBills = bills.filter((b) => b.month === month);
   const paidCount = monthBills.filter((b) => b.status === "Pagado").length;
@@ -30,11 +36,19 @@ export function MonthlyReportEmailModal({
 
   useEffect(() => {
     let active = true;
-    void api<EmailReportRecord[]>("/reports/emails")
-      .then((rows) => {
-        if (active) setHistory(rows);
-      })
-      .catch(() => {});
+    void Promise.all([
+      api<EmailReportRecord[]>("/reports/emails").catch(() => []),
+      api<{
+        configured: boolean;
+        provider: string;
+        label: string;
+        sender: string;
+      }>("/reports/email-status").catch(() => null),
+    ]).then(([rows, st]) => {
+      if (!active) return;
+      setHistory(rows);
+      setProviderStatus(st);
+    });
     return () => {
       active = false;
     };
@@ -88,6 +102,16 @@ export function MonthlyReportEmailModal({
             <strong>{month}</strong>: <b>{paidCount}</b> pagadas y{" "}
             <b>{unpaidCount}</b> pendientes/vencidas ({monthBills.length} en total).
           </p>
+          {providerStatus ? (
+            <small>
+              Servicio de correo:{" "}
+              <strong>
+                {providerStatus.configured
+                  ? `${providerStatus.label} activa (${providerStatus.sender || "remitente configurado"})`
+                  : providerStatus.label}
+              </strong>
+            </small>
+          ) : null}
         </div>
 
         <form onSubmit={handleSend} className="email-report-form">
