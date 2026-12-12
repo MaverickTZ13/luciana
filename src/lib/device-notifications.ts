@@ -1,4 +1,4 @@
-import { send } from "./api";
+import { api, send } from "./api";
 import type { Bill } from "../types";
 
 export type DeviceNotificationState =
@@ -8,6 +8,16 @@ export type DeviceNotificationState =
   | "denied";
 
 const STORAGE_KEY = "luciana:notified-due-today";
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(base64);
+  const buffer = new ArrayBuffer(raw.length);
+  const output = new Uint8Array(buffer);
+  for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+  return output;
+}
 
 export function isDeviceNotificationSupported(): boolean {
   return typeof window !== "undefined" && "Notification" in window;
@@ -30,21 +40,92 @@ export async function registerNotificationWorker(): Promise<ServiceWorkerRegistr
   }
 }
 
+export async function syncPushSubscription(): Promise<{
+  pushSubscribed: boolean;
+  configured: boolean;
+  error?: string;
+}> {
+  if (
+    typeof window === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    Notification.permission !== "granted"
+  ) {
+    return { pushSubscribed: false, configured: false };
+  }
+  try {
+    const vapid = await api<{
+      configured: boolean;
+      publicKey: string;
+      subscribed_count: number;
+    }>("/push/vapid-key");
+    if (!vapid.configured || !vapid.publicKey) {
+      return { pushSubscribed: false, configured: false };
+    }
+    await registerNotificationWorker();
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapid.publicKey),
+      });
+    }
+    const json = sub.toJSON();
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+      return {
+        pushSubscribed: false,
+        configured: true,
+        error: "El navegador no devolvió claves de suscripción Push.",
+      };
+    }
+    await send("/push/subscribe", {
+      endpoint: json.endpoint,
+      keys: {
+        p256dh: json.keys.p256dh,
+        auth: json.keys.auth,
+      },
+      device_label: `${navigator.platform || "Dispositivo"} · Web Push activo`,
+    });
+    return { pushSubscribed: true, configured: true };
+  } catch (err) {
+    return {
+      pushSubscribed: false,
+      configured: true,
+      error: (err as Error).message,
+    };
+  }
+}
+
 export async function enableDeviceNotifications(): Promise<{
   permission: DeviceNotificationState;
+  pushSubscribed: boolean;
   backgroundSync: boolean;
+  error?: string;
 }> {
   if (!isDeviceNotificationSupported()) {
-    return { permission: "unsupported", backgroundSync: false };
+    return {
+      permission: "unsupported",
+      pushSubscribed: false,
+      backgroundSync: false,
+    };
   }
   const permission = (await Notification.requestPermission()) as DeviceNotificationState;
   let backgroundSync = false;
+  let pushSubscribed = false;
+  let error: string | undefined;
+
   if (permission === "granted") {
     const reg = await registerNotificationWorker();
     if (reg) {
       try {
         const periodic = (reg as ServiceWorkerRegistration & {
-          periodicSync?: { register: (tag: string, opts: { minInterval: number }) => Promise<void> };
+          periodicSync?: {
+            register: (
+              tag: string,
+              opts: { minInterval: number },
+            ) => Promise<void>;
+          };
         }).periodicSync;
         if (periodic) {
           await periodic.register("luciana-due-today", {
@@ -55,17 +136,18 @@ export async function enableDeviceNotifications(): Promise<{
       } catch {
         // Periodic background sync requires installed PWA permission in Chromium.
       }
-      try {
-        await send("/push/subscribe", {
-          endpoint: `device-sw://${window.location.origin}/${navigator.userAgent.slice(0, 60)}`,
-          device_label: `${navigator.platform || "Dispositivo"} · Notificaciones activas`,
-        });
-      } catch {
-        // Ignore if not authenticated yet.
-      }
     }
+    const push = await syncPushSubscription();
+    pushSubscribed = push.pushSubscribed;
+    error = push.error;
   }
-  return { permission, backgroundSync };
+  return { permission, pushSubscribed, backgroundSync, error };
+}
+
+export async function triggerServerPushTest(
+  delaySeconds = 0,
+): Promise<{ ok: boolean; scheduled: boolean; delay_seconds?: number; sent?: number }> {
+  return send("/push/test", { delay_seconds: delaySeconds });
 }
 
 export async function notifyDueTodayOnDevice(
@@ -110,7 +192,9 @@ export async function notifyDueTodayOnDevice(
         body: `${b.supplier} · ${amount} · Vence hoy (${today})`,
         icon: "/favicon.svg",
         badge: "/favicon.svg",
-        tag: options.force ? `clara-test-${Date.now()}` : `clara-due-today-${today}-${b.id}`,
+        tag: options.force
+          ? `luciana-test-${Date.now()}`
+          : `luciana-due-today-${today}-${b.id}`,
         requireInteraction: true,
         data: { url: `/?bill=${b.id}` },
       });
@@ -126,7 +210,9 @@ export async function notifyDueTodayOnDevice(
           body: `${preview}${bills.length > 3 ? "…" : ""} · Pendiente S/ ${(total / 100).toFixed(2)}`,
           icon: "/favicon.svg",
           badge: "/favicon.svg",
-          tag: options.force ? `clara-test-${Date.now()}` : `clara-due-today-${today}`,
+          tag: options.force
+            ? `luciana-test-${Date.now()}`
+            : `luciana-due-today-${today}`,
           requireInteraction: true,
           data: { url: `/?bill=${bills[0].id}` },
         },
@@ -148,7 +234,9 @@ export async function notifyDueTodayOnDevice(
     const n = new Notification(title, {
       body,
       icon: "/favicon.svg",
-      tag: options.force ? `clara-test-${Date.now()}` : `clara-due-today-${today}`,
+      tag: options.force
+        ? `luciana-test-${Date.now()}`
+        : `luciana-due-today-${today}`,
     });
     n.onclick = () => {
       window.focus();

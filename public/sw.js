@@ -67,7 +67,14 @@ self.addEventListener("periodicsync", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  const data = event.data ? event.data.json() : {};
+  let data = {};
+  if (event.data) {
+    try {
+      data = event.data.json();
+    } catch {
+      data = { body: event.data.text() };
+    }
+  }
   const title = data.title || "Luciana · Deuda vence hoy";
   const body =
     data.body || "Tienes una obligación que vence hoy en Luciana Gestión de Pagos.";
@@ -76,8 +83,10 @@ self.addEventListener("push", (event) => {
       body,
       icon: "/favicon.svg",
       badge: "/favicon.svg",
-      tag: data.tag || "luciana-push-due-today",
+      tag: data.tag || `luciana-push-${Date.now()}`,
+      renotify: true,
       requireInteraction: true,
+      vibrate: [200, 100, 200],
       data: { url: data.url || "/" },
     }),
   );

@@ -4,6 +4,12 @@ import { PDFDocument } from "pdf-lib";
 import { memory } from "./helpers/memory.mjs";
 import { selectExpenses } from "../shared/expenses.mjs";
 import { today } from "../server/domain.mjs";
+import {
+  generateVapidKeys,
+  createVapidAuthHeader,
+  encryptWebPushPayload,
+  b64urlEncode,
+} from "../server/web-push.mjs";
 
 const receipt = (name = "original.pdf") => ({
   name,
@@ -167,6 +173,30 @@ test("Req 3: Device notifications endpoint returns unpaid debts due today and pe
     endpoint: "device-sw://http://127.0.0.1:8788/test-device",
   });
   assert.equal(unsub.status, 200);
+
+  // Verify RFC 8291/8292 Web Push VAPID JWT and aes128gcm payload encryption
+  const vapid = await generateVapidKeys();
+  const authHeader = await createVapidAuthHeader(
+    "https://fcm.googleapis.com/fcm/send/test-token",
+    { ...vapid, subject: "mailto:admin@luciana.local" },
+  );
+  assert.ok(authHeader.startsWith("vapid t=") && authHeader.includes(`, k=${vapid.publicKey}`));
+
+  const clientKeys = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  );
+  const clientPub = new Uint8Array(await crypto.subtle.exportKey("raw", clientKeys.publicKey));
+  const clientAuth = crypto.getRandomValues(new Uint8Array(16));
+  const encrypted = await encryptWebPushPayload(
+    {
+      endpoint: "https://fcm.googleapis.com/fcm/send/test-token",
+      keys: { p256dh: b64urlEncode(clientPub), auth: b64urlEncode(clientAuth) },
+    },
+    { title: "Deuda vence hoy", body: "Insumos de empaque · S/ 450.00" },
+  );
+  assert.ok(encrypted.length > 86, "Encrypted aes128gcm payload must include 86-byte header + ciphertext");
   sqlite.close();
 });
 

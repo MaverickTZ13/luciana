@@ -47,6 +47,7 @@ import {
   getEmailProviderStatus,
   sendMonthlyReportEmail,
 } from "./email.mjs";
+import { dispatchDueTodayPush } from "./web-push.mjs";
 
 import {
   cashInput,
@@ -124,7 +125,7 @@ async function body(request) {
   }
 }
 
-export async function handleRequest(request, env) {
+export async function handleRequest(request, env, ctx = null) {
   try {
     const url = new URL(request.url),
       path = url.pathname.slice(4),
@@ -217,6 +218,20 @@ export async function handleRequest(request, env) {
           .filter((b) => b.status !== "Pagado" && b.due_date === currentDate)
           .sort((a, b) => a.id - b.id);
         return json({ today: currentDate, due_today: dueToday });
+      }
+      if (path === "/push/vapid-key") {
+        const subs = (state.device_subscriptions || []).filter(
+          (s) =>
+            s.user_id === user.id &&
+            s.keys?.p256dh &&
+            s.keys?.auth &&
+            /^https:\/\//.test(s.endpoint || ""),
+        );
+        return json({
+          configured: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY),
+          publicKey: env.VAPID_PUBLIC_KEY || "",
+          subscribed_count: subs.length,
+        });
       }
       if (path === "/export") {
         owner(session);
@@ -352,6 +367,64 @@ export async function handleRequest(request, env) {
         );
       });
       return json({ ok: true });
+    }
+    if (path === "/push/test" && method === "POST") {
+      const opts = z
+        .object({
+          delay_seconds: z.number().int().min(0).max(25).default(0),
+          broadcast: z.boolean().default(false),
+        })
+        .parse(input || {});
+      if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+        fail("El servidor aún no tiene configuradas las llaves Web Push VAPID.", 503);
+      }
+      const onlyUserId = opts.broadcast && user.role === "owner" ? null : user.id;
+      const { state } = await readState(env.DB);
+      const hasSubs = (state.device_subscriptions || []).some(
+        (s) =>
+          s.keys?.p256dh &&
+          s.keys?.auth &&
+          /^https:\/\//.test(s.endpoint || "") &&
+          (onlyUserId == null || s.user_id === onlyUserId),
+      );
+      if (!hasSubs) {
+        fail(
+          "Este dispositivo aún no tiene una suscripción Push activa. Primero pulsa «Activar notificaciones Push en este dispositivo».",
+          400,
+        );
+      }
+      if (opts.delay_seconds > 0 && ctx?.waitUntil) {
+        const delayMs = opts.delay_seconds * 1000;
+        ctx.waitUntil(
+          (async () => {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            const { state: latest } = await readState(env.DB);
+            await dispatchDueTodayPush(env.DB, latest, env, {
+              onlyUserId,
+              forceTest: true,
+            });
+          })(),
+        );
+        return json(
+          {
+            ok: true,
+            scheduled: true,
+            delay_seconds: opts.delay_seconds,
+          },
+          202,
+        );
+      }
+      const result = await dispatchDueTodayPush(env.DB, state, env, {
+        onlyUserId,
+        forceTest: true,
+      });
+      if (!result.sent) {
+        fail(
+          `No se pudo entregar el Push al dispositivo (${result.lastError || "sin respuesta del servicio Push"}).`,
+          502,
+        );
+      }
+      return json({ ok: true, scheduled: false, ...result });
     }
     if (method === "POST" && path === "/reports/send-email") {
       const req = z

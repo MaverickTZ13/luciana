@@ -24,6 +24,8 @@ import { api, send, setCsrf, shortDate, ApiError } from "./lib/api";
 import {
   registerNotificationWorker,
   enableDeviceNotifications,
+  syncPushSubscription,
+  triggerServerPushTest,
   notifyDueTodayOnDevice,
   getDeviceNotificationState,
   type DeviceNotificationState,
@@ -93,9 +95,11 @@ export function App() {
     };
   }, []);
   useEffect(() => {
-    if (!user || !snapshot?.due_today?.length) return;
-    if (deviceNotifState !== "granted") return;
-    void notifyDueTodayOnDevice(snapshot.due_today, snapshot.today);
+    if (!user || deviceNotifState !== "granted") return;
+    void syncPushSubscription();
+    if (snapshot?.due_today?.length) {
+      void notifyDueTodayOnDevice(snapshot.due_today, snapshot.today);
+    }
   }, [user, snapshot, deviceNotifState]);
   const handleEnableDeviceNotifications = useCallback(async () => {
     const result = await enableDeviceNotifications();
@@ -380,19 +384,25 @@ export function App() {
                   type="button"
                   className="text-button"
                   onClick={() => {
-                    if (data?.due_today?.length) {
-                      void notifyDueTodayOnDevice(data.due_today, data.today, {
-                        force: true,
-                      }).then((r) => {
-                        if (r.sent)
-                          notify("Alerta enviada a las notificaciones del dispositivo.");
+                    void syncPushSubscription()
+                      .then(() => triggerServerPushTest(10))
+                      .then(() => {
+                        notify(
+                          "Push programado en 10 seg: cierra esta pestaña para ver llegar la notificación sin abrir el sistema.",
+                        );
+                      })
+                      .catch(() => {
+                        if (data?.due_today?.length) {
+                          void notifyDueTodayOnDevice(
+                            data.due_today,
+                            data.today,
+                            { force: true },
+                          );
+                        }
                       });
-                    } else {
-                      notify("Notificaciones del dispositivo activas. No hay deudas que venzan hoy.");
-                    }
                   }}
                 >
-                  Notificaciones en dispositivo activas · Enviar alerta ahora
+                  Probar Push con app cerrada (en 10 seg)
                 </button>
               ) : (
                 <button
@@ -400,7 +410,7 @@ export function App() {
                   className="text-button"
                   onClick={() => void handleEnableDeviceNotifications()}
                 >
-                  Activar notificaciones en este dispositivo
+                  Activar notificaciones Push en este dispositivo
                 </button>
               )}
             </div>

@@ -1,10 +1,12 @@
-import { useState } from "react";
-import { KeyRound, BellRing, CheckCircle2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { KeyRound, BellRing, CheckCircle2, Clock3 } from "lucide-react";
 import { Field, FormError, Submit, formData } from "../components/ui";
 import { send } from "../lib/api";
 import {
   getDeviceNotificationState,
   enableDeviceNotifications,
+  syncPushSubscription,
+  triggerServerPushTest,
   notifyDueTodayOnDevice,
   type DeviceNotificationState,
 } from "../lib/device-notifications";
@@ -80,15 +82,35 @@ function DeviceNotificationsPanel({
   const [state, setState] = useState<DeviceNotificationState>(() =>
     getDeviceNotificationState(),
   );
+  const [pushReady, setPushReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [countdownMsg, setCountdownMsg] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (state !== "granted") return;
+    let active = true;
+    void syncPushSubscription().then((r) => {
+      if (active) setPushReady(r.pushSubscribed);
+    });
+    return () => {
+      active = false;
+    };
+  }, [state]);
 
   async function handleEnable() {
     setBusy(true);
+    setError("");
     try {
       const res = await enableDeviceNotifications();
       setState(res.permission);
+      setPushReady(res.pushSubscribed);
       if (res.permission === "granted") {
-        notify("Notificaciones en este dispositivo activadas.");
+        notify(
+          res.pushSubscribed
+            ? "Web Push activado: recibirás alertas aunque cierres Luciana."
+            : "Notificaciones en este dispositivo activadas.",
+        );
         if (dueToday.length) {
           await notifyDueTodayOnDevice(dueToday, today, { force: true });
         }
@@ -97,47 +119,42 @@ function DeviceNotificationsPanel({
           "El navegador bloqueó las notificaciones. Actívalas desde el candado de la barra de direcciones.",
         );
       }
+      if (res.error) setError(res.error);
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleTest() {
+  async function handleServerPush(delaySeconds: number) {
     setBusy(true);
+    setError("");
+    setCountdownMsg("");
     try {
-      const targetBills: Bill[] = dueToday.length
-        ? dueToday
-        : [
-            {
-              id: 0,
-              title: "Prueba de recordatorio diario",
-              supplier_id: 0,
-              supplier: "Luciana Gestión de Pagos",
-              category: "Servicios",
-              channel: "external",
-              amount_cents: 15000,
-              paid_cents: 0,
-              remaining_cents: 15000,
-              due_date: today || new Date().toISOString().slice(0, 10),
-              month: (today || new Date().toISOString().slice(0, 7)).slice(0, 7),
-              status: "Pendiente",
-              approval: "approved",
-              notes: "",
-              pending_attempt: null,
-              pending_reviews: 0,
-              observed_reviews: 0,
-            },
-          ];
-      const result = await notifyDueTodayOnDevice(
-        targetBills,
-        today || new Date().toISOString().slice(0, 10),
-        { force: true },
-      );
-      if (result.sent) {
-        notify("Notificación enviada directamente a tu dispositivo.");
-      } else {
-        notify("Primero activa el permiso de notificaciones del dispositivo.");
+      if (!pushReady) {
+        const synced = await syncPushSubscription();
+        setPushReady(synced.pushSubscribed);
+        if (!synced.pushSubscribed) {
+          if (delaySeconds === 0) {
+            await notifyDueTodayOnDevice(dueToday, today, { force: true });
+            notify("Notificación local enviada al dispositivo.");
+            return;
+          }
+          throw new Error(
+            synced.error ||
+              "El servidor Web Push no está activo en este entorno (prueba desde https://luciana-cik.pages.dev).",
+          );
+        }
       }
+      const res = await triggerServerPushTest(delaySeconds);
+      if (res.scheduled) {
+        const msg = `Push programado en ${delaySeconds} segundos. ¡Cierra esta pestaña ahora y verás llegar la notificación nativa al dispositivo sin entrar al sistema!`;
+        setCountdownMsg(msg);
+        notify(msg);
+      } else {
+        notify("Notificación Web Push real enviada desde la nube a tu dispositivo.");
+      }
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -148,12 +165,13 @@ function DeviceNotificationsPanel({
       <div className="section-head">
         <div>
           <h2>
-            <BellRing size={20} /> Notificaciones en el dispositivo
+            <BellRing size={20} /> Notificaciones en el dispositivo (Web Push en
+            segundo plano)
           </h2>
           <p className="muted">
             Recibe una alerta nativa en tu computadora o celular cuando una deuda
-            vence el día actual, sin necesidad de entrar al sistema ni revisar el
-            correo.
+            vence hoy, <strong>incluso con la pestaña y el sistema cerrados</strong>{" "}
+            (vía Web Push + tarea automática diaria en Cloudflare).
           </p>
         </div>
         <span
@@ -166,7 +184,9 @@ function DeviceNotificationsPanel({
           }`}
         >
           {state === "granted"
-            ? "Activas en este dispositivo"
+            ? pushReady
+              ? "Web Push activo (app cerrada)"
+              : "Activas en este dispositivo"
             : state === "denied"
               ? "Bloqueadas en el navegador"
               : state === "unsupported"
@@ -174,6 +194,15 @@ function DeviceNotificationsPanel({
                 : "Pendiente de activar"}
         </span>
       </div>
+      <FormError message={error} />
+      {countdownMsg ? (
+        <div className="direct-success-box" role="status">
+          <Clock3 size={18} />
+          <div>
+            <strong>{countdownMsg}</strong>
+          </div>
+        </div>
+      ) : null}
       <div className="device-notif-actions">
         {state !== "granted" ? (
           <button
@@ -183,23 +212,33 @@ function DeviceNotificationsPanel({
             onClick={() => void handleEnable()}
           >
             <BellRing size={16} />
-            {busy ? "Activando…" : "Activar notificaciones en este dispositivo"}
+            {busy ? "Activando…" : "Activar notificaciones Push en este dispositivo"}
           </button>
         ) : (
           <div className="button-row">
             <span className="device-notif-ok">
               <CheckCircle2 size={16} />
-              Service Worker registrado · {dueToday.length}{" "}
+              {pushReady ? "Suscripción Web Push registrada" : "Service Worker activo"} ·{" "}
+              {dueToday.length}{" "}
               {dueToday.length === 1 ? "deuda vence hoy" : "deudas vencen hoy"}
             </span>
             <button
               type="button"
               className="button outline-green"
               disabled={busy}
-              onClick={() => void handleTest()}
+              onClick={() => void handleServerPush(0)}
             >
               <BellRing size={15} />
-              Probar notificación en dispositivo
+              Probar Push ahora
+            </button>
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={() => void handleServerPush(10)}
+            >
+              <Clock3 size={15} />
+              Probar con app cerrada (10 seg)
             </button>
           </div>
         )}
