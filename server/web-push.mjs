@@ -195,7 +195,8 @@ export async function sendWebPush(subscription, payloadObject, vapid) {
   };
 }
 
-export function buildDueTodayPushPayload(dueTodayBills, date) {
+export function buildDueTodayPushPayload(dueTodayBills, date, { uniqueTag = false } = {}) {
+  const suffix = uniqueTag ? `-${Date.now()}` : "";
   if (!dueTodayBills.length) {
     return {
       title: "Luciana · Recordatorio de prueba",
@@ -213,7 +214,7 @@ export function buildDueTodayPushPayload(dueTodayBills, date) {
     return {
       title: `Deuda vence hoy: ${b.title}`,
       body: `${b.supplier} · ${amount} · Vence hoy (${date})`,
-      tag: `luciana-due-today-${date}-${b.id}`,
+      tag: `luciana-due-today-${date}-${b.id}${suffix}`,
       url: `/?bill=${b.id}`,
     };
   }
@@ -225,7 +226,7 @@ export function buildDueTodayPushPayload(dueTodayBills, date) {
   return {
     title: `Luciana · ${dueTodayBills.length} deudas vencen hoy`,
     body: `${preview}${dueTodayBills.length > 3 ? "…" : ""} · Pendiente S/ ${(total / 100).toFixed(2)}`,
-    tag: `luciana-due-today-${date}`,
+    tag: `luciana-due-today-${date}${suffix}`,
     url: `/?bill=${dueTodayBills[0].id}`,
   };
 }
@@ -262,7 +263,7 @@ export async function dispatchDueTodayPush(db, state, env, { onlyUserId = null, 
     return { sent: 0, failed: 0, removed: 0, configured: true, dueTodayCount: 0 };
   }
 
-  const payload = buildDueTodayPushPayload(dueToday, date);
+  const payload = buildDueTodayPushPayload(dueToday, date, { uniqueTag: true });
   const expiredEndpoints = new Set();
   let sent = 0;
   let failed = 0;

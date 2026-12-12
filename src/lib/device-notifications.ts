@@ -146,8 +146,9 @@ export async function enableDeviceNotifications(): Promise<{
 
 export async function triggerServerPushTest(
   delaySeconds = 0,
-): Promise<{ ok: boolean; scheduled: boolean; delay_seconds?: number; sent?: number }> {
-  return send("/push/test", { delay_seconds: delaySeconds });
+  repeatCount = delaySeconds > 0 ? 2 : 1,
+): Promise<{ ok: boolean; scheduled: boolean; delay_seconds?: number; repeat_count?: number; sent?: number }> {
+  return send("/push/test", { delay_seconds: delaySeconds, repeat_count: repeatCount });
 }
 
 export async function notifyDueTodayOnDevice(

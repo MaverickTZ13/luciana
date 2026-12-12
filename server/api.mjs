@@ -372,6 +372,7 @@ export async function handleRequest(request, env, ctx = null) {
       const opts = z
         .object({
           delay_seconds: z.number().int().min(0).max(25).default(0),
+          repeat_count: z.number().int().min(1).max(3).default(1),
           broadcast: z.boolean().default(false),
         })
         .parse(input || {});
@@ -395,14 +396,17 @@ export async function handleRequest(request, env, ctx = null) {
       }
       if (opts.delay_seconds > 0 && ctx?.waitUntil) {
         const delayMs = opts.delay_seconds * 1000;
+        const count = Math.min(opts.repeat_count, Math.floor(25 / opts.delay_seconds) || 1);
         ctx.waitUntil(
           (async () => {
-            await new Promise((resolve) => setTimeout(resolve, delayMs));
-            const { state: latest } = await readState(env.DB);
-            await dispatchDueTodayPush(env.DB, latest, env, {
-              onlyUserId,
-              forceTest: true,
-            });
+            for (let i = 0; i < count; i++) {
+              await new Promise((resolve) => setTimeout(resolve, delayMs));
+              const { state: latest } = await readState(env.DB);
+              await dispatchDueTodayPush(env.DB, latest, env, {
+                onlyUserId,
+                forceTest: true,
+              });
+            }
           })(),
         );
         return json(
@@ -410,6 +414,7 @@ export async function handleRequest(request, env, ctx = null) {
             ok: true,
             scheduled: true,
             delay_seconds: opts.delay_seconds,
+            repeat_count: count,
           },
           202,
         );
