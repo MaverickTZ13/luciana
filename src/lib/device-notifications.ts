@@ -194,7 +194,7 @@ export async function notifyDueTodayOnDevice(
         icon: "/favicon.svg",
         badge: "/favicon.svg",
         tag: options.force
-          ? `luciana-test-${Date.now()}`
+          ? `luciana-due-${Date.now()}`
           : `luciana-due-today-${today}-${b.id}`,
         requireInteraction: true,
         data: { url: `/?bill=${b.id}` },
@@ -212,7 +212,7 @@ export async function notifyDueTodayOnDevice(
           icon: "/favicon.svg",
           badge: "/favicon.svg",
           tag: options.force
-            ? `luciana-test-${Date.now()}`
+            ? `luciana-due-${Date.now()}`
             : `luciana-due-today-${today}`,
           requireInteraction: true,
           data: { url: `/?bill=${bills[0].id}` },

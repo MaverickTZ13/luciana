@@ -97,10 +97,32 @@ export function App() {
   useEffect(() => {
     if (!user || deviceNotifState !== "granted") return;
     void syncPushSubscription();
-    if (snapshot?.due_today?.length) {
-      void notifyDueTodayOnDevice(snapshot.due_today, snapshot.today);
-    }
-  }, [user, snapshot, deviceNotifState]);
+  }, [user, deviceNotifState]);
+  const dueTodayRef = useRef<{ bills: Bill[]; today: string }>({
+    bills: [],
+    today: "",
+  });
+  useEffect(() => {
+    dueTodayRef.current = {
+      bills: snapshot?.due_today || [],
+      today: snapshot?.today || "",
+    };
+  }, [snapshot]);
+  const hasDueToday = Boolean(snapshot?.due_today?.length);
+  useEffect(() => {
+    if (!user || !hasDueToday || deviceNotifState !== "granted") return;
+    const fire = () => {
+      const current = dueTodayRef.current;
+      if (current.bills.length) {
+        void notifyDueTodayOnDevice(current.bills, current.today, {
+          force: true,
+        });
+      }
+    };
+    fire();
+    const timer = setInterval(fire, 20000);
+    return () => clearInterval(timer);
+  }, [user, hasDueToday, deviceNotifState]);
   const handleEnableDeviceNotifications = useCallback(async () => {
     const result = await enableDeviceNotifications();
     setDeviceNotifState(result.permission);
