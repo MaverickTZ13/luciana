@@ -51,6 +51,8 @@ export function Reports({
   const [category, setCategory] = useState("all");
   const [hoveredMonth, setHoveredMonth] = useState<string | null>(null);
   const [drillMonth, setDrillMonth] = useState<string | null>(null);
+  const [drillChartMode, setDrillChartMode] = useState<"debt" | "category">("debt");
+  const [drillCategoryFilter, setDrillCategoryFilter] = useState<string>("all");
   const [emailModalMonth, setEmailModalMonth] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
@@ -279,60 +281,93 @@ export function Reports({
           </div>
 
           {activeEntry.view_bills.length ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Concepto</th>
-                    <th>Categoría</th>
-                    <th>Vencimiento</th>
-                    <th className="number">Total</th>
-                    <th className="number">Pagado</th>
-                    <th className="number">Pendiente</th>
-                    <th>Estado</th>
-                    <th>
-                      <span className="sr-only">Abrir</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {activeEntry.view_bills.map((b) => (
-                    <tr key={b.id}>
-                      <td>
-                        <button
-                          className="concept-button"
-                          onClick={() => onSelect(b.id)}
-                        >
-                          <BillIcon title={b.title} category={b.category} />
-                          <span>
-                            <strong>{b.title}</strong>
-                            <small>{b.supplier}</small>
-                          </span>
-                        </button>
-                      </td>
-                      <td>{b.category}</td>
-                      <td>{shortDate(b.due_date)}</td>
-                      <td className="number">{money(b.amount_cents)}</td>
-                      <td className="number">{money(b.paid_cents)}</td>
-                      <td className="number">{money(b.remaining_cents)}</td>
-                      <td>
-                        <Badge status={b.status} />
-                      </td>
-                      <td>
-                        <button
-                          className="text-button"
-                          aria-label={`Ver detalle de ${b.title}`}
-                          onClick={() => onSelect(b.id)}
-                        >
-                          {b.paid_cents > 0 ? "Ver pago y voucher" : "Ver / Pagar"}
-                          <ChevronRight size={15} />
-                        </button>
-                      </td>
+            <>
+              <MonthDetailCharts
+                bills={activeEntry.view_bills}
+                monthLabel={monthLabelLong(activeEntry.month)}
+                chartMode={drillChartMode}
+                onChangeMode={setDrillChartMode}
+                selectedCategory={drillCategoryFilter}
+                onSelectCategory={(cat) =>
+                  setDrillCategoryFilter((prev) => (prev === cat ? "all" : cat))
+                }
+                onSelectBill={onSelect}
+              />
+              {drillCategoryFilter !== "all" ? (
+                <div className="drill-filter-chip">
+                  <span>
+                    Tabla filtrada por categoría: <strong>{drillCategoryFilter}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setDrillCategoryFilter("all")}
+                  >
+                    Ver todas las categorías
+                  </button>
+                </div>
+              ) : null}
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Concepto</th>
+                      <th>Categoría</th>
+                      <th>Vencimiento</th>
+                      <th className="number">Total</th>
+                      <th className="number">Pagado</th>
+                      <th className="number">Pendiente</th>
+                      <th>Estado</th>
+                      <th>
+                        <span className="sr-only">Abrir</span>
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {activeEntry.view_bills
+                      .filter(
+                        (b) =>
+                          drillCategoryFilter === "all" ||
+                          b.category === drillCategoryFilter,
+                      )
+                      .map((b) => (
+                        <tr key={b.id}>
+                          <td>
+                            <button
+                              className="concept-button"
+                              onClick={() => onSelect(b.id)}
+                            >
+                              <BillIcon title={b.title} category={b.category} />
+                              <span>
+                                <strong>{b.title}</strong>
+                                <small>{b.supplier}</small>
+                              </span>
+                            </button>
+                          </td>
+                          <td>{b.category}</td>
+                          <td>{shortDate(b.due_date)}</td>
+                          <td className="number">{money(b.amount_cents)}</td>
+                          <td className="number">{money(b.paid_cents)}</td>
+                          <td className="number">{money(b.remaining_cents)}</td>
+                          <td>
+                            <Badge status={b.status} />
+                          </td>
+                          <td>
+                            <button
+                              className="text-button"
+                              aria-label={`Ver detalle de ${b.title}`}
+                              onClick={() => onSelect(b.id)}
+                            >
+                              {b.paid_cents > 0 ? "Ver pago y voucher" : "Ver / Pagar"}
+                              <ChevronRight size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           ) : (
             <Empty text="No se registraron deudas en este mes con el filtro seleccionado." />
           )}
@@ -471,7 +506,10 @@ export function Reports({
                     className={`annual-bar-col ${isSelected ? "highlighted" : ""} ${m.month === data.month ? "current" : ""}`}
                     onMouseEnter={() => setHoveredMonth(m.month)}
                     onFocus={() => setHoveredMonth(m.month)}
-                    onClick={() => setDrillMonth(m.month)}
+                    onClick={() => {
+                      setDrillCategoryFilter("all");
+                      setDrillMonth(m.month);
+                    }}
                     aria-label={`${monthLabelLong(m.month)}: total ${money(m.view_total)}, pendiente ${money(m.view_pending)}. Haz clic para ver el detalle`}
                   >
                     <span className="annual-bar-amount">
@@ -549,7 +587,10 @@ export function Reports({
                           <button
                             type="button"
                             className="text-button"
-                            onClick={() => setDrillMonth(m.month)}
+                            onClick={() => {
+                      setDrillCategoryFilter("all");
+                      setDrillMonth(m.month);
+                    }}
                           >
                             {monthLabelLong(m.month)}
                           </button>
@@ -562,7 +603,10 @@ export function Reports({
                           <button
                             type="button"
                             className="text-button"
-                            onClick={() => setDrillMonth(m.month)}
+                            onClick={() => {
+                      setDrillCategoryFilter("all");
+                      setDrillMonth(m.month);
+                    }}
                           >
                             Ver detalle
                             <ChevronRight size={14} />
@@ -589,6 +633,291 @@ export function Reports({
           notify={notify}
         />
       ) : null}
+    </div>
+  );
+}
+
+function MonthDetailCharts({
+  bills,
+  monthLabel,
+  chartMode,
+  onChangeMode,
+  selectedCategory,
+  onSelectCategory,
+  onSelectBill,
+}: {
+  bills: AnnualMonthEntry["bills"];
+  monthLabel: string;
+  chartMode: "debt" | "category";
+  onChangeMode: (mode: "debt" | "category") => void;
+  selectedCategory: string;
+  onSelectCategory: (category: string) => void;
+  onSelectBill: (id: number) => void;
+}) {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+
+  const sortedBills = [...bills].sort(
+    (a, b) => (b.amount_cents || 0) - (a.amount_cents || 0) || a.id - b.id,
+  );
+  const maxBill = Math.max(...sortedBills.map((b) => b.amount_cents || 0), 1);
+
+  const byCategoryMap = new Map<
+    string,
+    { category: string; total: number; paid: number; pending: number; overdue: number; count: number }
+  >();
+  for (const b of bills) {
+    const key = b.category || "Otros";
+    const entry = byCategoryMap.get(key) || {
+      category: key,
+      total: 0,
+      paid: 0,
+      pending: 0,
+      overdue: 0,
+      count: 0,
+    };
+    entry.total += b.amount_cents || 0;
+    entry.paid += b.paid_cents || 0;
+    const rem = b.remaining_cents || 0;
+    if (b.status === "Vencido") entry.overdue += rem;
+    else entry.pending += rem;
+    entry.count += 1;
+    byCategoryMap.set(key, entry);
+  }
+  const categoryRows = [...byCategoryMap.values()].sort((a, b) => b.total - a.total);
+  const maxCat = Math.max(...categoryRows.map((c) => c.total), 1);
+
+  const totalCents = bills.reduce((s, b) => s + (b.amount_cents || 0), 0);
+  const paidCents = bills.reduce((s, b) => s + (b.paid_cents || 0), 0);
+  const overdueCents = bills
+    .filter((b) => b.status === "Vencido")
+    .reduce((s, b) => s + (b.remaining_cents || 0), 0);
+  const currentPendingCents = bills
+    .filter((b) => b.status !== "Vencido" && b.status !== "Pagado")
+    .reduce((s, b) => s + (b.remaining_cents || 0), 0);
+
+  const denom = Math.max(totalCents, paidCents + overdueCents + currentPendingCents, 1);
+  const radius = 56;
+  const circumference = 2 * Math.PI * radius;
+  const paidLen = (paidCents / denom) * circumference;
+  const pendingLen = (currentPendingCents / denom) * circumference;
+  const overdueLen = (overdueCents / denom) * circumference;
+  const paidPct = totalCents > 0 ? Math.round((paidCents / totalCents) * 100) : 0;
+
+  return (
+    <div className="month-detail-charts-grid">
+      <div className="month-chart-card">
+        <div className="month-chart-head">
+          <div>
+            <h3>Gráfico de deudas · {monthLabel}</h3>
+            <small className="muted">
+              {chartMode === "debt"
+                ? "Haz clic en cualquier barra para abrir el detalle y voucher de esa deuda."
+                : "Haz clic en una categoría para filtrar la tabla inferior."}
+            </small>
+          </div>
+          <div className="chart-mode-pills" role="group" aria-label="Agrupación del gráfico mensual">
+            <button
+              type="button"
+              className={`chart-pill ${chartMode === "debt" ? "active" : ""}`}
+              onClick={() => onChangeMode("debt")}
+            >
+              Por deuda
+            </button>
+            <button
+              type="button"
+              className={`chart-pill ${chartMode === "category" ? "active" : ""}`}
+              onClick={() => onChangeMode("category")}
+            >
+              Por categoría
+            </button>
+          </div>
+        </div>
+
+        <div className="hbar-list" role="list">
+          {chartMode === "debt"
+            ? sortedBills.map((b) => {
+                const total = b.amount_cents || 0;
+                const widthPct = total > 0 ? Math.max(4, (total / maxBill) * 100) : 2;
+                const paidInner = total > 0 ? (b.paid_cents / total) * 100 : 0;
+                const remInner = Math.max(0, 100 - paidInner);
+                const key = `b-${b.id}`;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    role="listitem"
+                    className={`hbar-row ${hoveredKey === key ? "hovered" : ""}`}
+                    onMouseEnter={() => setHoveredKey(key)}
+                    onMouseLeave={() => setHoveredKey(null)}
+                    onClick={() => onSelectBill(b.id)}
+                  >
+                    <div className="hbar-row-top">
+                      <strong>
+                        {b.title} <small>· {b.supplier}</small>
+                      </strong>
+                      <span>
+                        {money(b.amount_cents)}{" "}
+                        <small className="hbar-status">({b.status})</small>
+                      </span>
+                    </div>
+                    <div className="hbar-track">
+                      <div className="hbar-fill-wrap" style={{ width: `${widthPct}%` }}>
+                        {paidInner > 0 ? (
+                          <span
+                            className="hbar-seg paid"
+                            style={{ width: `${paidInner}%` }}
+                          />
+                        ) : null}
+                        {remInner > 0 ? (
+                          <span
+                            className={`hbar-seg ${b.status === "Vencido" ? "overdue" : "pending"}`}
+                            style={{ width: `${remInner}%` }}
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            : categoryRows.map((c) => {
+                const widthPct = c.total > 0 ? Math.max(4, (c.total / maxCat) * 100) : 2;
+                const paidInner = c.total > 0 ? (c.paid / c.total) * 100 : 0;
+                const pendingInner = c.total > 0 ? (c.pending / c.total) * 100 : 0;
+                const overdueInner = c.total > 0 ? (c.overdue / c.total) * 100 : 0;
+                const active = selectedCategory === c.category;
+                const key = `c-${c.category}`;
+                return (
+                  <button
+                    key={c.category}
+                    type="button"
+                    role="listitem"
+                    className={`hbar-row ${hoveredKey === key ? "hovered" : ""} ${active ? "selected" : ""}`}
+                    onMouseEnter={() => setHoveredKey(key)}
+                    onMouseLeave={() => setHoveredKey(null)}
+                    onClick={() => onSelectCategory(c.category)}
+                  >
+                    <div className="hbar-row-top">
+                      <strong>
+                        {c.category} <small>· {c.count} {c.count === 1 ? "deuda" : "deudas"}</small>
+                      </strong>
+                      <span>{money(c.total)}</span>
+                    </div>
+                    <div className="hbar-track">
+                      <div className="hbar-fill-wrap" style={{ width: `${widthPct}%` }}>
+                        {paidInner > 0 ? (
+                          <span className="hbar-seg paid" style={{ width: `${paidInner}%` }} />
+                        ) : null}
+                        {pendingInner > 0 ? (
+                          <span className="hbar-seg pending" style={{ width: `${pendingInner}%` }} />
+                        ) : null}
+                        {overdueInner > 0 ? (
+                          <span className="hbar-seg overdue" style={{ width: `${overdueInner}%` }} />
+                        ) : null}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+        </div>
+
+        <div className="chart-legend">
+          <span>
+            <i className="legend-dot paid" /> Pagado
+          </span>
+          <span>
+            <i className="legend-dot pending" /> Pendiente
+          </span>
+          <span>
+            <i className="legend-dot overdue" /> Vencido
+          </span>
+        </div>
+      </div>
+
+      <div className="month-donut-card">
+        <h3>Estado del mes</h3>
+        <div className="donut-wrap">
+          <svg
+            viewBox="0 0 150 150"
+            className="donut-svg"
+            role="img"
+            aria-label={`Estado de ${monthLabel}: ${paidPct}% pagado`}
+          >
+            <circle
+              cx="75"
+              cy="75"
+              r={radius}
+              fill="none"
+              stroke="#edf2ef"
+              strokeWidth="18"
+            />
+            {paidLen > 0 ? (
+              <circle
+                cx="75"
+                cy="75"
+                r={radius}
+                fill="none"
+                stroke="#087c5a"
+                strokeWidth="18"
+                strokeDasharray={`${paidLen} ${circumference}`}
+                strokeDashoffset={0}
+                transform="rotate(-90 75 75)"
+              />
+            ) : null}
+            {pendingLen > 0 ? (
+              <circle
+                cx="75"
+                cy="75"
+                r={radius}
+                fill="none"
+                stroke="#d9822b"
+                strokeWidth="18"
+                strokeDasharray={`${pendingLen} ${circumference}`}
+                strokeDashoffset={-paidLen}
+                transform="rotate(-90 75 75)"
+              />
+            ) : null}
+            {overdueLen > 0 ? (
+              <circle
+                cx="75"
+                cy="75"
+                r={radius}
+                fill="none"
+                stroke="#b9443c"
+                strokeWidth="18"
+                strokeDasharray={`${overdueLen} ${circumference}`}
+                strokeDashoffset={-(paidLen + pendingLen)}
+                transform="rotate(-90 75 75)"
+              />
+            ) : null}
+            <text x="75" y="71" textAnchor="middle" className="donut-pct">
+              {paidPct}%
+            </text>
+            <text x="75" y="89" textAnchor="middle" className="donut-sub">
+              pagado
+            </text>
+          </svg>
+        </div>
+        <dl className="donut-stats">
+          <div>
+            <dt>
+              <i className="legend-dot paid" /> Pagado
+            </dt>
+            <dd>{money(paidCents)}</dd>
+          </div>
+          <div>
+            <dt>
+              <i className="legend-dot pending" /> Pendiente
+            </dt>
+            <dd>{money(currentPendingCents)}</dd>
+          </div>
+          <div>
+            <dt>
+              <i className="legend-dot overdue" /> Vencido
+            </dt>
+            <dd>{money(overdueCents)}</dd>
+          </div>
+        </dl>
+      </div>
     </div>
   );
 }
