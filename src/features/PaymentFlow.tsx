@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { CreditCard, Smartphone, CheckCircle2, Zap } from "lucide-react";
 import {
   Field,
   FormError,
@@ -8,7 +9,147 @@ import {
 } from "../components/ui";
 import { api, send, money, localToday } from "../lib/api";
 import { receiptPayload } from "./Reviews";
-import type { Bill, User, CashData } from "../types";
+import { VoucherPreview } from "../components/VoucherPreview";
+import type { Bill, User, CashData, PaymentMethodConfig } from "../types";
+
+export function DirectProviderPayment({
+  bill,
+  onChanged,
+  notify,
+}: {
+  bill: Bill;
+  onChanged: () => void;
+  notify: (message: string) => void;
+}) {
+  const [methods, setMethods] = useState<PaymentMethodConfig[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useModalLock(busy);
+
+  useEffect(() => {
+    let live = true;
+    void api<PaymentMethodConfig[]>("/payment-methods")
+      .then((list) => {
+        if (!live) return;
+        const activeList = list.filter((m) => m.active);
+        setMethods(activeList);
+        const def = activeList.find((m) => m.is_default) || activeList[0];
+        setSelectedId(def ? def.id : null);
+      })
+      .catch((e) => {
+        if (live) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  async function handleDirectPay(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedId) {
+      setError("Selecciona una billetera digital o tarjeta configurada.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await send<{
+        ok: boolean;
+        operation: string;
+        method_label: string;
+      }>(`/bills/${bill.id}/direct-pay`, {
+        payment_method_id: selectedId,
+        amount_cents: bill.remaining_cents,
+      });
+      onChanged();
+      notify(
+        `Pago directo ejecutado (${res.operation}) con ${res.method_label}. Se generó el comprobante PDF.`,
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="detail-section direct-pay-box">
+      <div className="section-head">
+        <h3>
+          <Zap size={18} /> Pagar directo al proveedor desde el sistema
+        </h3>
+        <span className="badge green">Proveedores</span>
+      </div>
+      <p className="muted">
+        Paga esta deuda de proveedor usando una billetera digital o tarjeta
+        previamente configurada por el administrador. Al confirmar se genera
+        automáticamente su comprobante PDF.
+      </p>
+      {loading ? (
+        <p className="muted">Cargando medios configurados…</p>
+      ) : !methods.length ? (
+        <div className="notice">
+          <strong>Sin medios configurados</strong>
+          <p>
+            El administrador debe registrar al menos una billetera digital (Yape /
+            Plin) o tarjeta en <b>Configuración → Billeteras digitales y tarjetas</b>.
+          </p>
+        </div>
+      ) : (
+        <form onSubmit={handleDirectPay} className="direct-pay-form">
+          <div className="pm-selector-list" role="radiogroup" aria-label="Medios de pago configurados">
+            {methods.map((m) => (
+              <label
+                key={m.id}
+                className={`pm-selector-option ${selectedId === m.id ? "selected" : ""}`}
+              >
+                <input
+                  type="radio"
+                  name="payment_method_id"
+                  value={m.id}
+                  checked={selectedId === m.id}
+                  onChange={() => setSelectedId(m.id)}
+                  disabled={busy}
+                />
+                <span className="pm-icon">
+                  {m.type === "wallet" ? (
+                    <Smartphone size={18} />
+                  ) : (
+                    <CreditCard size={18} />
+                  )}
+                </span>
+                <span>
+                  <strong>
+                    {m.label} ({m.provider})
+                  </strong>
+                  <small>
+                    {m.type === "wallet"
+                      ? `Billetera digital · ${m.phone_masked}`
+                      : `Tarjeta ${m.card_type || ""} · •••• ${m.last4} · Vence ${m.expiry}`}
+                  </small>
+                </span>
+                {selectedId === m.id ? <CheckCircle2 size={17} /> : null}
+              </label>
+            ))}
+          </div>
+          <div className="direct-pay-summary">
+            <span>Importe a pagar ahora</span>
+            <strong>{money(bill.remaining_cents)}</strong>
+          </div>
+          <FormError message={error} />
+          <Submit busy={busy} disabled={!selectedId}>
+            Pagar {money(bill.remaining_cents)} ahora
+          </Submit>
+        </form>
+      )}
+    </section>
+  );
+}
 export function PaymentFlow({
   bill,
   user,
@@ -26,6 +167,7 @@ export function PaymentFlow({
     ),
     [cash, setCash] = useState<CashData | null>(null),
     [holder, setHolder] = useState(""),
+    [voucherFile, setVoucherFile] = useState<File | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useModalLock(busy);
@@ -53,10 +195,10 @@ export function PaymentFlow({
     (available == null || available < (bill.remaining_cents || 0));
   return (
     <section className="detail-section payment-flow">
-      <h3>Registrar pago realizado</h3>
+      <h3>Marcar como pagada adjuntando voucher</h3>
       <p className="muted">
-        Esta acción actualiza el control del recibo y guarda una constancia. No
-        ejecuta una transferencia ni confirma un pago con el banco.
+        Adjunta el voucher o constancia del pago realizado para marcar esta deuda
+        como pagada.
       </p>
       <form
         className="payment-record-form"
@@ -205,14 +347,23 @@ export function PaymentFlow({
             placeholder="Identificador de la constancia del pago"
           />
         </Field>
-        <Field label="Constancia del pago" hint="PDF, JPG o PNG · hasta 5 MB">
+        <Field label="Constancia / Voucher del pago" hint="PDF, JPG o PNG · hasta 5 MB (se previsualiza al instante)">
           <input
             name="receipt"
             type="file"
             accept="application/pdf,image/png,image/jpeg"
             required
+            onChange={(e) => {
+              setVoucherFile(e.currentTarget.files?.[0] || null);
+            }}
           />
         </Field>
+        {voucherFile ? (
+          <div className="voucher-live-draft">
+            <small className="muted">Vista previa en vivo del voucher seleccionado:</small>
+            <VoucherPreview file={voucherFile} title="Vista previa del voucher" />
+          </div>
+        ) : null}
         <label className="checkbox-line">
           <input type="checkbox" required />
           Confirmo que el pago ya fue realizado y que esta constancia

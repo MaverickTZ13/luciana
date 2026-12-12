@@ -85,9 +85,11 @@ export function reviewQueue(state, selected) {
         p.kind !== "simulated" &&
         activeExpense(state, state.bills.find((b) => b.id === p.bill_id) || {}),
     )
-    .filter((p) =>
-      state.bills.some((b) => b.id === p.bill_id && b.month === selected),
-    )
+    .filter((p) => {
+      const st = reviewStatus(p);
+      if (st === "pending" || st === "observed") return true;
+      return state.bills.some((b) => b.id === p.bill_id && b.month === selected);
+    })
     .map((p) => {
       const b = decorate(
         state,

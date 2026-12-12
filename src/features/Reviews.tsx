@@ -1,7 +1,14 @@
 import { useState } from "react";
-import { FileText, ShieldCheck, MessageSquare, Upload } from "lucide-react";
+import {
+  FileText,
+  ShieldCheck,
+  MessageSquare,
+  Upload,
+  Zap,
+} from "lucide-react";
 import { Field, FormError, Empty, useModalLock } from "../components/ui";
-import { send, money, dateTime } from "../lib/api";
+import { VoucherPreview } from "../components/VoucherPreview";
+import { send, money, dateTime, shortDate } from "../lib/api";
 import type { User, Payment, Review } from "../types";
 
 export const reviewLabels = {
@@ -81,171 +88,203 @@ export function ReviewCard({
       </article>
     );
   return (
-    <article className="review-card">
-      <header>
-        <span className={`review-status ${status}`}>
-          <FileText size={15} />
-          {reviewLabels[status]}
-        </span>
-        <strong>{money(p.amount_cents)}</strong>
-      </header>
-      <p>
-        {p.method} · Constancia <b>{p.operation}</b>
-      </p>
-      {p.funding_source ? (
-        <p className="muted">
-          Origen:{" "}
-          {p.funding_source === "manager_funds"
-            ? "dinero entregado por el gerente"
-            : "otros fondos, sin cargo al fondo del asistente"}
-          .
-        </p>
-      ) : null}
-      <small>
-        Pago: {p.payment_date || "Fecha anterior no registrada"} · Registrado
-        por {p.actor} · {dateTime(p.created_at)}
-      </small>
-      {p.receipt_id ? (
-        <a
-          className="button receipt-link"
-          href={`/api/receipts/${p.receipt_id}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <FileText size={16} />
-          Abrir comprobante
-        </a>
-      ) : (
-        <p className="muted">
-          Este registro anterior no tiene archivo adjunto.
-        </p>
-      )}
-      {p.review_note ? (
-        <div className="review-observation">
-          <MessageSquare size={16} />
-          <p>{p.review_note}</p>
-        </div>
-      ) : null}
-      {p.reviewed_by && p.reviewed_at ? (
-        <small>
-          {p.reviewed_by} · {dateTime(p.reviewed_at)}
-        </small>
-      ) : null}
-      {user.role === "owner" && status === "pending" ? (
-        <div className="review-actions">
-          <Field
-            label={`Comentario para el abono #${p.id}`}
-            hint="Obligatorio al observar. Revisar no confirma la transferencia bancaria."
-          >
-            <textarea
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              maxLength={1000}
-              rows={2}
-            />
-          </Field>
-          <div className="button-row">
-            <button
-              className="button primary"
-              disabled={busy || !p.receipt_id}
-              onClick={() => void review("verified")}
-            >
-              <ShieldCheck size={16} />
-              Marcar revisado
-            </button>
-            <button
-              className="button"
-              disabled={busy || note.trim().length < 5}
-              onClick={() => void review("observed")}
-            >
-              Observar
-            </button>
-          </div>
-        </div>
-      ) : null}
-      {canCorrect ? (
-        <form
-          className="review-actions"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const f = new FormData(e.currentTarget);
-            const form = e.currentTarget;
-            setBusy(true);
-            setError("");
-            try {
-              const receipt = await receiptPayload(f.get("receipt") as File);
-              await send(`/payments/${p.id}/correction`, {
-                receipt,
-                note: f.get("note"),
-                revision: p.review_revision || 0,
-              });
-              form.reset();
-              onChanged();
-              notify("Corrección enviada para una nueva revisión.");
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <Field
-            label="Comprobante corregido"
-            hint="PDF, PNG o JPG · hasta 5 MB"
-          >
-            <input
-              className="file-input"
-              type="file"
-              name="receipt"
-              accept="application/pdf,image/png,image/jpeg"
-              required
-            />
-          </Field>
-          <Field label="¿Qué corregiste?">
-            <textarea
-              name="note"
-              minLength={5}
-              maxLength={1000}
-              required
-              rows={2}
-            />
-          </Field>
-          <button className="button primary" disabled={busy}>
-            <Upload size={16} />
-            {busy ? "Enviando…" : "Enviar corrección"}
-          </button>
-        </form>
-      ) : null}
-      {p.review_events?.length ? (
-        <details className="review-timeline">
-          <summary>Historial de revisión ({p.review_events.length})</summary>
-          {p.review_events.map((event, i) => (
-            <div key={i}>
-              <strong>
-                {event.status === "resubmitted"
-                  ? "Corrección enviada"
-                  : event.status === "observed"
-                    ? "Observado"
-                    : "Revisado"}
-              </strong>
-              <p>{event.note || "Constancia conforme"}</p>
-              <small>
-                {event.actor} · {dateTime(event.created_at)}
-              </small>
-              {event.receipt_id ? (
-                <a
-                  href={`/api/receipts/${event.receipt_id}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Ver constancia de esta revisión
-                </a>
+    <article className="review-card review-card-interactive">
+      <div className="payment-voucher-split">
+        <div className="payment-info-col">
+          <header>
+            <div className="payment-badges">
+              <span className={`review-status ${status}`}>
+                <FileText size={15} />
+                {reviewLabels[status]}
+              </span>
+              {p.direct_payment ? (
+                <span className="badge green">
+                  <Zap size={12} /> Pago directo
+                </span>
               ) : null}
             </div>
-          ))}
-        </details>
-      ) : null}
-      <FormError message={error} />
+            <strong className="payment-amount-big">{money(p.amount_cents)}</strong>
+          </header>
+
+          <dl className="payment-data-grid">
+            <div>
+              <dt>Medio de pago</dt>
+              <dd>{p.payment_method_label || p.method}</dd>
+            </div>
+            <div>
+              <dt>N.º de operación / constancia</dt>
+              <dd>
+                <code>{p.operation}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>Fecha del pago</dt>
+              <dd>
+                {p.payment_date
+                  ? shortDate(p.payment_date)
+                  : "Fecha anterior no registrada"}
+              </dd>
+            </div>
+            <div>
+              <dt>Registrado por</dt>
+              <dd>
+                {p.actor} · {dateTime(p.created_at)}
+              </dd>
+            </div>
+            {p.destination?.supplier ? (
+              <div>
+                <dt>Proveedor / Destino</dt>
+                <dd>{p.destination.supplier}</dd>
+              </div>
+            ) : null}
+            {p.funding_source ? (
+              <div>
+                <dt>Origen del dinero</dt>
+                <dd>
+                  {p.funding_source === "manager_funds"
+                    ? "Dinero entregado por el gerente"
+                    : "Otros fondos (sin cargo al fondo del asistente)"}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+
+          {p.review_note ? (
+            <div className="review-observation">
+              <MessageSquare size={16} />
+              <p>{p.review_note}</p>
+            </div>
+          ) : null}
+          {p.reviewed_by && p.reviewed_at ? (
+            <small>
+              Revisado por {p.reviewed_by} · {dateTime(p.reviewed_at)}
+            </small>
+          ) : null}
+          {user.role === "owner" && status === "pending" ? (
+            <div className="review-actions">
+              <Field
+                label={`Comentario para el abono #${p.id}`}
+                hint="Obligatorio al observar. Revisar no confirma la transferencia bancaria."
+              >
+                <textarea
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  maxLength={1000}
+                  rows={2}
+                />
+              </Field>
+              <div className="button-row">
+                <button
+                  className="button primary"
+                  disabled={busy || !p.receipt_id}
+                  onClick={() => void review("verified")}
+                >
+                  <ShieldCheck size={16} />
+                  Marcar revisado
+                </button>
+                <button
+                  className="button"
+                  disabled={busy || note.trim().length < 5}
+                  onClick={() => void review("observed")}
+                >
+                  Observar
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {canCorrect ? (
+            <form
+              className="review-actions"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                const form = e.currentTarget;
+                setBusy(true);
+                setError("");
+                try {
+                  const receipt = await receiptPayload(f.get("receipt") as File);
+                  await send(`/payments/${p.id}/correction`, {
+                    receipt,
+                    note: f.get("note"),
+                    revision: p.review_revision || 0,
+                  });
+                  form.reset();
+                  onChanged();
+                  notify("Corrección enviada para una nueva revisión.");
+                } catch (e) {
+                  setError((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Field
+                label="Comprobante corregido"
+                hint="PDF, PNG o JPG · hasta 5 MB"
+              >
+                <input
+                  className="file-input"
+                  type="file"
+                  name="receipt"
+                  accept="application/pdf,image/png,image/jpeg"
+                  required
+                />
+              </Field>
+              <Field label="¿Qué corregiste?">
+                <textarea
+                  name="note"
+                  minLength={5}
+                  maxLength={1000}
+                  required
+                  rows={2}
+                />
+              </Field>
+              <button className="button primary" disabled={busy}>
+                <Upload size={16} />
+                {busy ? "Enviando…" : "Enviar corrección"}
+              </button>
+            </form>
+          ) : null}
+          {p.review_events?.length ? (
+            <details className="review-timeline">
+              <summary>Historial de revisión ({p.review_events.length})</summary>
+              {p.review_events.map((event, i) => (
+                <div key={i}>
+                  <strong>
+                    {event.status === "resubmitted"
+                      ? "Corrección enviada"
+                      : event.status === "observed"
+                        ? "Observado"
+                        : "Revisado"}
+                  </strong>
+                  <p>{event.note || "Constancia conforme"}</p>
+                  <small>
+                    {event.actor} · {dateTime(event.created_at)}
+                  </small>
+                  {event.receipt_id ? (
+                    <a
+                      href={`/api/receipts/${event.receipt_id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Ver constancia de esta revisión
+                    </a>
+                  ) : null}
+                </div>
+              ))}
+            </details>
+          ) : null}
+          <FormError message={error} />
+        </div>
+
+        <div className="payment-voucher-col">
+          <VoucherPreview
+            receiptId={p.receipt_id}
+            name={p.receipt_name}
+            title={`Voucher · ${p.operation}`}
+          />
+        </div>
+      </div>
     </article>
   );
 }

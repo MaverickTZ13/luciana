@@ -1,0 +1,19 @@
+{
+  "name": "Luciana · Gestión de pagos",
+  "short_name": "Luciana",
+  "description": "Control de deudas mensuales, pagos a proveedores y notificaciones en el dispositivo.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0a6e54",
+  "lang": "es-PE",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

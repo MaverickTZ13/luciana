@@ -13,13 +13,22 @@ import { Login } from "./features/Access";
 import { RoleOverview } from "./features/RoleOverview";
 import { Cash } from "./features/Cash";
 import { Loans } from "./features/Loans";
+import { Reports } from "./features/Reports";
+import { Reviews } from "./features/Reviews";
 
 import { Modal, FormError } from "./components/ui";
 import { BillDetail } from "./features/BillDetail";
 import { BillForm, SupplierForm } from "./features/EntityForms";
 import { SettingsView } from "./features/SettingsView";
 import { api, send, setCsrf, shortDate, ApiError } from "./lib/api";
-import type { User, Dashboard, Supplier, Bill } from "./types";
+import {
+  registerNotificationWorker,
+  enableDeviceNotifications,
+  notifyDueTodayOnDevice,
+  getDeviceNotificationState,
+  type DeviceNotificationState,
+} from "./lib/device-notifications";
+import type { User, Dashboard, Supplier, Bill, Review } from "./types";
 type Editor =
   | { type: "bill"; bill?: Bill }
   | { type: "supplier"; supplier?: Supplier };
@@ -39,6 +48,7 @@ export function App() {
     ),
     [snapshot, setData] = useState<Dashboard | null>(null),
     [suppliers, setSuppliers] = useState<Supplier[]>([]),
+    [reviews, setReviews] = useState<Review[]>([]),
     [selected, setSelected] = useState<number | null>(null),
     [editor, setEditor] = useState<Editor | null>(null),
     [error, setError] = useState(""),
@@ -47,7 +57,10 @@ export function App() {
     [logoutPrompt, setLogoutPrompt] = useState(false),
     [logoutBusy, setLogoutBusy] = useState(false),
     [logoutError, setLogoutError] = useState(""),
-    [loginNotice, setLoginNotice] = useState("");
+    [loginNotice, setLoginNotice] = useState(""),
+    [deviceNotifState, setDeviceNotifState] = useState<DeviceNotificationState>(
+      () => getDeviceNotificationState(),
+    );
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -59,6 +72,11 @@ export function App() {
     toastTimer.current = setTimeout(() => setToast(""), 5500);
   }, []);
   useEffect(() => {
+    void registerNotificationWorker();
+    const billParam = new URLSearchParams(window.location.search).get("bill");
+    if (billParam && /^\d+$/.test(billParam)) {
+      setSelected(Number(billParam));
+    }
     void Promise.all([
       api<{ user: User; csrf: string }>("/auth/me")
         .then((x) => {
@@ -74,17 +92,44 @@ export function App() {
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, []);
+  useEffect(() => {
+    if (!user || !snapshot?.due_today?.length) return;
+    if (deviceNotifState !== "granted") return;
+    void notifyDueTodayOnDevice(snapshot.due_today, snapshot.today);
+  }, [user, snapshot, deviceNotifState]);
+  const handleEnableDeviceNotifications = useCallback(async () => {
+    const result = await enableDeviceNotifications();
+    setDeviceNotifState(result.permission);
+    if (result.permission === "granted") {
+      notify("Notificaciones en este dispositivo activadas.");
+      if (snapshot?.due_today?.length) {
+        await notifyDueTodayOnDevice(snapshot.due_today, snapshot.today, {
+          force: true,
+        });
+      }
+    } else if (result.permission === "denied") {
+      notify(
+        "El navegador bloqueó las notificaciones. Actívalas desde los permisos del sitio.",
+      );
+    } else {
+      notify("Tu navegador no admite notificaciones de dispositivo.");
+    }
+  }, [notify, snapshot]);
   const refresh = useCallback(async () => {
     if (!user) return;
     const version = ++requestVersion.current;
     try {
-      const [d, s] = await Promise.all([
+      const [d, s, r] = await Promise.all([
         api<Dashboard>(`/dashboard?month=${month}`),
         api<Supplier[]>("/suppliers"),
+        user.role === "owner"
+          ? api<Review[]>(`/reviews?month=${month}`).catch(() => [])
+          : Promise.resolve([] as Review[]),
       ]);
       if (version !== requestVersion.current) return;
       setData(d);
       setSuppliers(s);
+      setReviews(r);
       setError("");
     } catch (e) {
       if (version !== requestVersion.current) return;
@@ -158,7 +203,7 @@ export function App() {
   if (checking)
     return (
       <div className="loading-screen">
-        Clara<span>Cargando tu espacio…</span>
+        Luciana<span>Cargando tu espacio…</span>
       </div>
     );
   if (!user)
@@ -203,6 +248,10 @@ export function App() {
     <Shell
       user={user}
       page={page}
+      pendingReviews={
+        reviews.filter((r) => (r.review_status || "pending") === "pending")
+          .length
+      }
       onNavigate={onNavigate}
       onLogout={() => {
         setLogoutError("");
@@ -279,6 +328,28 @@ export function App() {
                 <X size={17} />
               </button>
             </div>
+            {data?.due_today?.length ? (
+              <div className="popover-due-today">
+                <strong>
+                  Vencen hoy ({data.due_today.length})
+                </strong>
+                {data.due_today.map((b) => (
+                  <button
+                    key={`today-${b.id}`}
+                    onClick={() => {
+                      setSelected(b.id);
+                      setNotifications(false);
+                    }}
+                  >
+                    <span>
+                      <strong>{b.title}</strong>
+                      <small>Vence hoy · {b.supplier}</small>
+                    </span>
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {data?.notifications.length ? (
               data.notifications.map((b) => (
                 <button
@@ -291,7 +362,8 @@ export function App() {
                   <span>
                     <strong>{b.title}</strong>
                     <small>
-                      {b.status} · {shortDate(b.due_date)}
+                      {b.due_date === data.today ? "Vence hoy" : b.status} ·{" "}
+                      {shortDate(b.due_date)}
                     </small>
                   </span>
                   <ChevronRight size={16} />
@@ -302,7 +374,36 @@ export function App() {
                 No hay avisos para tu rol con la anticipación configurada.
               </p>
             )}
-            <small>Recordatorios dentro de la aplicación.</small>
+            <div className="popover-device-footer">
+              {deviceNotifState === "granted" ? (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    if (data?.due_today?.length) {
+                      void notifyDueTodayOnDevice(data.due_today, data.today, {
+                        force: true,
+                      }).then((r) => {
+                        if (r.sent)
+                          notify("Alerta enviada a las notificaciones del dispositivo.");
+                      });
+                    } else {
+                      notify("Notificaciones del dispositivo activas. No hay deudas que venzan hoy.");
+                    }
+                  }}
+                >
+                  Notificaciones en dispositivo activas · Enviar alerta ahora
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => void handleEnableDeviceNotifications()}
+                >
+                  Activar notificaciones en este dispositivo
+                </button>
+              )}
+            </div>
           </div>
         ) : null}
       </div>
@@ -328,6 +429,25 @@ export function App() {
           user={user}
           onSelect={setSelected}
           onNew={() => setEditor({ type: "bill" })}
+          notify={notify}
+          onEnableDeviceNotifications={() => void handleEnableDeviceNotifications()}
+        />
+      ) : null}
+      {data && page === "reviews" && user.role === "owner" ? (
+        <Reviews
+          items={reviews}
+          user={user}
+          onChanged={() => void refresh()}
+          onSelect={setSelected}
+          notify={notify}
+        />
+      ) : null}
+      {data && page === "reports" && user.role === "owner" ? (
+        <Reports
+          data={data}
+          user={user}
+          onSelect={setSelected}
+          notify={notify}
         />
       ) : null}
       {data && page === "loans" ? (
@@ -358,6 +478,8 @@ export function App() {
         <SettingsView
           user={user}
           suppliers={suppliers}
+          dueToday={data?.due_today || []}
+          today={data?.today || ""}
           onNewSupplier={() => setEditor({ type: "supplier" })}
           onEditSupplier={(supplier) =>
             setEditor({ type: "supplier", supplier })
@@ -367,7 +489,7 @@ export function App() {
         />
       ) : null}
       <p className="workspace-footer">
-        Clara Gestión de Pagos · Montos en soles · Horario de Lima, Perú
+        Luciana Gestión de Pagos · Montos en soles · Horario de Lima, Perú
       </p>
       {selected !== null && !editor ? (
         <BillDetail

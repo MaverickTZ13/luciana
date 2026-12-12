@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "clara-gestion-de-pagos",
+  "name": "luciana",
   "pages_build_output_dir": "dist",
   "compatibility_date": "2026-05-15",
   "compatibility_flags": [
@@ -9,8 +9,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "clara-gestion-de-pagos",
-      "database_id": "33c7c921-d61a-4476-ae85-6b72293d0c76",
+      "database_name": "luciana",
+      "database_id": "f7eded72-9e6d-4cac-98f5-e4063fbac0a3",
       "migrations_dir": "migrations"
     }
   ],

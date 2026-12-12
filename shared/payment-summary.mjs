@@ -23,10 +23,10 @@ export async function createPaymentSummary(
     .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
   const totals = summaryTotals(rows),
     pdf = await PDFDocument.create();
-  pdf.setTitle(`Clara - Resumen de pagos ${month}`);
-  pdf.setAuthor("Clara Gestión de Pagos");
-  pdf.setCreator("Clara Gestión de Pagos");
-  pdf.setProducer("Clara Gestión de Pagos");
+  pdf.setTitle(`Luciana - Resumen de pagos ${month}`);
+  pdf.setAuthor("Luciana Gestión de Pagos");
+  pdf.setCreator("Luciana Gestión de Pagos");
+  pdf.setProducer("Luciana Gestión de Pagos");
   pdf.setLanguage("es-PE");
   pdf.setCreationDate(generatedAt);
   const [font, bold] = await Promise.all([
@@ -94,8 +94,8 @@ export async function createPaymentSummary(
   }
   function newPage(first) {
     page = pdf.addPage([width, height]);
-    text("CLARA", margin, 27, 12, bold, green);
-    text("Gestión de pagos", margin + 52, 29, 9, font, muted);
+    text("LUCIANA", margin, 27, 12, bold, green);
+    text("Gestión de pagos", margin + 68, 29, 9, font, muted);
     text("Resumen mensual de pagos", margin, 55, 22, bold);
     text(
       `Periodo ${month} | ${rows.length} obligaciones | ${totals.overdue} vencidas`,
@@ -240,6 +240,107 @@ export async function createPaymentSummary(
       height - 30,
       8,
     );
+  });
+  return pdf.save();
+}
+
+export async function createDirectPaymentVoucher({
+  billTitle,
+  supplier,
+  category,
+  amountCents,
+  methodLabel,
+  operation,
+  paymentDate,
+  actor,
+  generatedAt = new Date(),
+}) {
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(`Luciana - Comprobante de pago ${operation}`);
+  pdf.setAuthor("Luciana Gestión de Pagos");
+  pdf.setLanguage("es-PE");
+  pdf.setCreationDate(generatedAt);
+  const [font, bold] = await Promise.all([
+    pdf.embedFont(StandardFonts.Helvetica),
+    pdf.embedFont(StandardFonts.HelveticaBold),
+  ]);
+  const characters = new Set(font.getCharacterSet());
+  const clean = (value) =>
+    [
+      ...String(value ?? "")
+        .normalize("NFKC")
+        .replace(/\s+/g, " "),
+    ]
+      .map((c) => (characters.has(c.codePointAt(0)) ? c : "?"))
+      .join("");
+  const page = pdf.addPage([420, 520]);
+  const ink = rgb(0.08, 0.19, 0.16),
+    green = rgb(0.04, 0.43, 0.33),
+    muted = rgb(0.36, 0.44, 0.41),
+    pale = rgb(0.95, 0.98, 0.96);
+  const pen =
+    "S/ " +
+    new Intl.NumberFormat("es-PE", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format((amountCents || 0) / 100);
+  page.drawRectangle({ x: 0, y: 440, width: 420, height: 80, color: green });
+  page.drawText(clean("LUCIANA · Comprobante de pago directo"), {
+    x: 28,
+    y: 484,
+    size: 15,
+    font: bold,
+    color: rgb(1, 1, 1),
+  });
+  page.drawText(clean("Pago ejecutado desde el sistema para Proveedores"), {
+    x: 28,
+    y: 462,
+    size: 10,
+    font,
+    color: rgb(0.88, 0.97, 0.93),
+  });
+  page.drawRectangle({ x: 28, y: 356, width: 364, height: 64, color: pale });
+  page.drawText(clean("Importe pagado"), {
+    x: 42,
+    y: 398,
+    size: 10,
+    font,
+    color: muted,
+  });
+  page.drawText(clean(pen), {
+    x: 42,
+    y: 370,
+    size: 22,
+    font: bold,
+    color: green,
+  });
+  const rows = [
+    ["Operación", operation],
+    ["Concepto", billTitle],
+    ["Proveedor", supplier],
+    ["Categoría", category],
+    ["Medio configurado", methodLabel],
+    ["Fecha de pago", paymentDate],
+    ["Registrado por", actor],
+    ["Estado", "Pagado y verificado"],
+  ];
+  let y = 324;
+  for (const [label, value] of rows) {
+    page.drawText(clean(label), { x: 28, y, size: 10, font, color: muted });
+    page.drawText(clean(value), { x: 150, y, size: 10, font: bold, color: ink });
+    y -= 28;
+  }
+  const issued = new Intl.DateTimeFormat("es-PE", {
+    timeZone: "America/Lima",
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(generatedAt);
+  page.drawText(clean(`Emitido ${issued} (Lima) · Luciana Gestión de Pagos`), {
+    x: 28,
+    y: 32,
+    size: 8,
+    font,
+    color: muted,
   });
   return pdf.save();
 }

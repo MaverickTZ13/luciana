@@ -4,8 +4,9 @@ import { Modal, Badge, FormError } from "../components/ui";
 import { api, send, money, shortDate } from "../lib/api";
 import type { Bill, User } from "../types";
 import { ReviewCard, receiptPayload } from "./Reviews";
-import { PaymentFlow } from "./PaymentFlow";
+import { PaymentFlow, DirectProviderPayment } from "./PaymentFlow";
 import { ReceiptFields } from "../components/ReceiptFields";
+import { VoucherPreview } from "../components/VoucherPreview";
 export function BillDetail({
   id,
   user,
@@ -71,6 +72,27 @@ export function BillDetail({
                 </span>
               </div>
             ) : null}
+            {bill.payments?.length ? (
+              <section className="detail-section">
+                <h3>Pago registrado y voucher</h3>
+                <p className="muted">
+                  A la izquierda tienes los datos del pago y a la derecha el
+                  voucher interactivo (puedes ampliar, hacer zoom o descargar).
+                </p>
+                {bill.payments.map((p) => (
+                  <ReviewCard
+                    key={p.id}
+                    payment={p}
+                    user={user}
+                    onChanged={() => {
+                      void load();
+                      onChanged();
+                    }}
+                    notify={notify}
+                  />
+                ))}
+              </section>
+            ) : null}
             <div className="detail-section">
               <div className="section-head">
                 <h3>Detalle de la deuda</h3>
@@ -104,14 +126,13 @@ export function BillDetail({
                 </p>
               ) : null}
               {bill.invoice_receipt_id ? (
-                <a
-                  className="button outline-green"
-                  href={`/api/receipts/${bill.invoice_receipt_id}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Abrir recibo original
-                </a>
+                <div className="original-doc-preview">
+                  <VoucherPreview
+                    receiptId={bill.invoice_receipt_id}
+                    name={bill.invoice_name || "recibo-original"}
+                    title="Recibo original de la deuda"
+                  />
+                </div>
               ) : (
                 <>
                   <p className="muted">
@@ -228,18 +249,33 @@ export function BillDetail({
               </div>
             ) : null}
             {bill.status !== "Pagado" &&
+            bill.amount_cents !== null &&
+            bill.category === "Proveedores" ? (
+              <DirectProviderPayment
+                bill={bill}
+                onChanged={() => {
+                  void load();
+                  onChanged();
+                }}
+                notify={notify}
+              />
+            ) : null}
+            {bill.status !== "Pagado" &&
             (!bill.invoice_receipt_id || !bill.invoice_number) ? (
               <div className="notice">
-                El recibo original y su número son obligatorios antes de
-                registrar el pago realizado.
+                Para marcar como pagada adjuntando un voucher externo, primero
+                registra el recibo original y su número arriba.
               </div>
             ) : null}
             {bill.status !== "Pagado" &&
             bill.amount_cents !== null &&
             bill.invoice_receipt_id &&
             bill.invoice_number ? (
-              <details className="external-payment-disclosure">
-                <summary>Registrar pago</summary>
+              <details
+                className="external-payment-disclosure"
+                open={bill.category !== "Proveedores"}
+              >
+                <summary>Marcar como pagada adjuntando voucher</summary>
                 <PaymentFlow
                   bill={bill}
                   user={user}
@@ -251,29 +287,12 @@ export function BillDetail({
                 />
               </details>
             ) : null}
-            <section className="detail-section">
-              <h3>Abonos y comprobantes</h3>
-              <p className="muted">
-                El registro del pago y la revisión de su constancia son acciones
-                administrativas independientes.
-              </p>
-              {bill.payments?.length ? (
-                bill.payments.map((p) => (
-                  <ReviewCard
-                    key={p.id}
-                    payment={p}
-                    user={user}
-                    onChanged={() => {
-                      void load();
-                      onChanged();
-                    }}
-                    notify={notify}
-                  />
-                ))
-              ) : (
+            {!bill.payments?.length ? (
+              <section className="detail-section">
+                <h3>Abonos y comprobantes</h3>
                 <p className="muted">Todavía no se han registrado abonos.</p>
-              )}
-            </section>
+              </section>
+            ) : null}
           </>
         ) : (
           <p className="muted">Cargando detalle…</p>

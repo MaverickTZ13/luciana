@@ -6,27 +6,33 @@ import {
   ChevronRight,
   Landmark,
   Banknote,
+  BarChart3,
+  ShieldCheck,
 } from "lucide-react";
 import { Brand } from "./ui";
 import type { User } from "../types";
 export const nav = [
   { id: "summary", label: "Deudas del mes", icon: House },
+  { id: "reviews", label: "Validar vouchers", icon: ShieldCheck, ownerOnly: true },
   { id: "loans", label: "Préstamos", icon: Landmark },
   { id: "cash", label: "Control de efectivo", icon: Banknote },
+  { id: "reports", label: "Gráfico y reportes", icon: BarChart3, ownerOnly: true },
   { id: "settings", label: "Configuración", icon: Settings },
 ];
-export function navigation(_user: User) {
-  return nav;
+export function navigation(user: User) {
+  return nav.filter((item) => !item.ownerOnly || user.role === "owner");
 }
 export function Shell({
   user,
   page,
+  pendingReviews = 0,
   onNavigate,
   onLogout,
   children,
 }: {
   user: User;
   page: string;
+  pendingReviews?: number;
   onNavigate: (id: string) => void;
   onLogout: () => void;
   children: ReactNode;
@@ -59,6 +65,9 @@ export function Shell({
             >
               <Icon size={19} />
               <span>{label}</span>
+              {id === "reviews" && pendingReviews > 0 ? (
+                <em className="nav-badge">{pendingReviews}</em>
+              ) : null}
             </button>
           ))}
         </nav>

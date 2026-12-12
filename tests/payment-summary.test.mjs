@@ -53,9 +53,9 @@ test("PDF downloads are valid landscape A4 files and handle an empty month", asy
   assert.equal(Buffer.from(bytes).subarray(0, 5).toString(), "%PDF-");
   const pdf = await PDFDocument.load(bytes);
   assert.equal(pdf.getPageCount(), 1);
-  assert.equal(pdf.getTitle(), "Clara - Resumen de pagos 2026-10");
+  assert.equal(pdf.getTitle(), "Luciana - Resumen de pagos 2026-10");
   assert.ok(pdf.getPage(0).getWidth() > pdf.getPage(0).getHeight());
-  assert.equal(pdf.getAuthor(), "Clara Gestión de Pagos");
+  assert.equal(pdf.getAuthor(), "Luciana Gestión de Pagos");
 });
 
 test("Long names, accents and unsupported symbols cannot break multipage PDF exports", async () => {

@@ -1,6 +1,6 @@
-# Clara · Gestión de pagos
+# Luciana · Gestión de pagos
 
-Aplicación web en español para consultar deudas mensuales, delegar su registro y pago a un asistente, controlar documentos y efectivo. Interfaz blanca con acentos verdes, acceso mediante correo y contraseña, panel adaptable a computadora y celular. Montos en soles y horario de Lima.
+Aplicación web en español para consultar deudas mensuales, gestionar arrastres de meses anteriores, pagar a proveedores directo desde el sistema (billetera digital o tarjeta), recibir notificaciones en el dispositivo, validar vouchers lado a lado y analizar un gráfico dinámico anual de 12 meses. Interfaz blanca con acentos verdes, panel adaptable a computadora y celular. Montos en soles y horario de Lima.
 
 ## Tecnologías
 
@@ -10,19 +10,17 @@ Aplicación web en español para consultar deudas mensuales, delegar su registro
 | API           | Cloudflare Pages Functions, Worker en modo avanzado    |
 | Base de datos | Cloudflare D1, SQL compatible con SQLite               |
 | Comprobantes  | Archivos divididos en bloques de 64 KB guardados en D1 |
-| Publicación   | Cloudflare Pages, proyecto `clara-gestion-de-pagos`    |
+| Publicación   | Cloudflare Pages, proyecto `luciana`                   |
 
-**Web publicada:** https://clara-gestion-de-pagos.pages.dev/
-
-El acceso se realiza mediante las cuentas y los permisos definidos en el sistema. No hay botones de acceso por rol en la pantalla de inicio. Se avisa cuando hay una versión publicada más reciente, sin recargar ni perder formularios automáticamente.
+**Web publicada:** https://luciana-cik.pages.dev/
 
 ## Trabajar en equipo
 
-Repositorio: https://github.com/jordan4-debug/clara-gestion-de-pagos
+Repositorio: https://github.com/MaverickTZ13/luciana
 
 ```powershell
-git clone https://github.com/jordan4-debug/clara-gestion-de-pagos.git
-cd clara-gestion-de-pagos
+git clone https://github.com/MaverickTZ13/luciana.git
+cd luciana
 code .
 ```
 

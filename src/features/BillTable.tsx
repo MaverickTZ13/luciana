@@ -5,15 +5,21 @@ import {
   ChevronRight,
   ArrowRight,
   Download,
+  Mail,
   SlidersHorizontal,
 } from "lucide-react";
 import { Badge, BillIcon, Empty, FormError } from "../components/ui";
 import { money, shortDate, exportBills } from "../lib/api";
+import { MonthlyReportEmailModal } from "./MonthlyReportEmailModal";
 import type { Bill } from "../types";
+
 export function BillTable({
   bills,
   allBills,
   month,
+  today = "",
+  userEmail = "",
+  notify,
   onSelect,
   onSeeAll,
   compact = false,
@@ -21,6 +27,9 @@ export function BillTable({
   bills: Bill[];
   allBills?: Bill[];
   month: string;
+  today?: string;
+  userEmail?: string;
+  notify?: (message: string) => void;
   onSelect: (id: number) => void;
   onSeeAll?: () => void;
   compact?: boolean;
@@ -30,12 +39,13 @@ export function BillTable({
     [includeFuture, setIncludeFuture] = useState(false),
     [exporting, setExporting] = useState(false),
     [exportError, setExportError] = useState(""),
+    [showEmailModal, setShowEmailModal] = useState(false),
     [category, setCategory] = useState("all");
   const available = allBills || bills;
   const tabs = [
     ["month", "Deudas del mes"],
     ["overdue", "Vencidos"],
-    ["paid", "Pagados"],
+    ["paid", "Reporte mensual (Pagadas)"],
   ];
   const scope = { month, category, query, includeFuture };
   const filtered = selectExpenses(available, { ...scope, tab }) as Bill[];
@@ -47,18 +57,27 @@ export function BillTable({
     (sum, b) => sum + (b.remaining_cents || 0),
     0,
   );
+  const prevUnpaidCount = filtered.filter((b) => b.month < month).length;
+
   return (
     <section className="panel payments-panel">
       <div className="panel-title">
         <h2>
           {tab === "paid"
-            ? "Pagos realizados"
+            ? `Reporte mensual · Pagadas (${month})`
             : tab === "overdue"
               ? "Deudas vencidas"
-              : "Deudas del mes"}
+              : "Deudas pendientes"}
         </h2>
         {!compact ? (
           <div className="button-row report-export-actions">
+            <button
+              className="text-button"
+              onClick={() => setShowEmailModal(true)}
+            >
+              <Mail size={15} />
+              Enviar reporte PDF
+            </button>
             <button
               className="text-button"
               disabled={exporting}
@@ -115,12 +134,29 @@ export function BillTable({
       <p className="expense-filter-hint">
         {tab === "month"
           ? includeFuture
-            ? `Deudas sin liquidar desde ${month}, incluidas las cuotas y obligaciones de los meses siguientes.`
-            : "Lo que falta pagar en el mes seleccionado. Los recibos cancelados se consultan en Pagados."
-          : tab === "overdue"
-            ? "Recibos del mes que siguen sin liquidar después de su fecha de vencimiento."
-            : "Recibos del mes completamente pagados, con acceso a sus constancias."}
+            ? "Mostrando deudas no pagadas de meses anteriores, del mes actual y de próximos meses. Las deudas ya pagadas se consultan en la pestaña Reporte mensual (Pagadas) y en el PDF enviado al correo."
+            : `Mostrando deudas no pagadas de ${month} más las deudas impagas de meses anteriores${prevUnpaidCount ? ` (${prevUnpaidCount} de meses anteriores)` : ""}. Las deudas ya pagadas no se muestran aquí por defecto; consulta el reporte mensual PDF.`
+          : tab === "paid"
+            ? `Vista previa del reporte mensual PDF de ${month}: deudas ya pagadas con acceso directo a sus datos de pago y voucher interactivo.`
+            : "Deudas vencidas aún no pagadas del mes actual y de meses anteriores."}
       </p>
+      {tab === "paid" && !compact ? (
+        <div className="paid-report-banner">
+          <span>
+            Estas deudas pagadas forman parte del{" "}
+            <strong>reporte mensual PDF ({month})</strong>. Haz clic en
+            cualquier fila para ver los datos del pago junto a su voucher.
+          </span>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => setShowEmailModal(true)}
+          >
+            <Mail size={15} />
+            Enviar reporte PDF al correo
+          </button>
+        </div>
+      ) : null}
       {tab === "month" ? (
         <label className="checkbox-line upcoming-toggle">
           <input
@@ -167,10 +203,10 @@ export function BillTable({
           <thead>
             <tr>
               <th>Concepto</th>
-              <th>Vencimiento</th>
-              {!compact ? <th>Fecha de pago</th> : null}
+              <th>{tab === "paid" ? "Fecha de pago" : "Vencimiento"}</th>
+              {!compact ? <th>Categoría</th> : null}
               <th className="number">
-                {compact ? "Monto" : "Monto / pendiente"}
+                {compact ? "Monto" : tab === "paid" ? "Importe pagado" : "Monto / pendiente"}
               </th>
               <th>Estado</th>
               <th>
@@ -179,90 +215,121 @@ export function BillTable({
             </tr>
           </thead>
           <tbody>
-            {(compact ? filtered.slice(0, 6) : filtered).map((b) => (
-              <tr key={b.id}>
-                <td>
-                  <button
-                    className="concept-button"
-                    onClick={() => onSelect(b.id)}
-                  >
-                    <BillIcon title={b.title} category={b.category} />
-                    <span>
-                      <strong>{b.title}</strong>
-                      <small>
-                        {b.supplier} · {b.month}
-                      </small>
-                      {b.invoice_number ? (
-                        <small>Recibo {b.invoice_number}</small>
-                      ) : null}
-                    </span>
-                  </button>
-                </td>
-                <td
-                  className={
-                    b.status === "Vencido"
-                      ? "overdue"
-                      : b.due_soon
-                        ? "due-soon"
-                        : ""
-                  }
-                >
-                  {shortDate(b.due_date)}
-                </td>
-                {!compact ? (
+            {(compact ? filtered.slice(0, 6) : filtered).map((b) => {
+              const isPreviousMonth = b.month < month;
+              const isDueToday = Boolean(today && b.due_date === today);
+              return (
+                <tr key={b.id} className={isDueToday ? "row-due-today" : ""}>
                   <td>
-                    {b.last_payment_date
-                      ? shortDate(b.last_payment_date)
-                      : "Sin pago registrado"}
+                    <button
+                      className="concept-button"
+                      onClick={() => onSelect(b.id)}
+                    >
+                      <BillIcon title={b.title} category={b.category} />
+                      <span>
+                        <strong>{b.title}</strong>
+                        <small>
+                          {b.supplier} · {b.month}
+                        </small>
+                        {b.invoice_number ? (
+                          <small>Recibo {b.invoice_number}</small>
+                        ) : null}
+                      </span>
+                    </button>
                   </td>
-                ) : null}
-                <td className="number">
-                  {money(b.amount_cents)}
-                  {!compact && b.paid_cents > 0 ? (
-                    <small>Pendiente {money(b.remaining_cents)}</small>
-                  ) : null}
-                </td>
-                <td>
-                  <Badge status={b.status} />
-                  {b.simulated ? (
-                    <small className="review-count">
-                      Registro histórico de demostración
-                    </small>
-                  ) : null}
-                  {b.due_soon ? (
-                    <span className="badge amber">Por vencer</span>
-                  ) : null}
-                  {!b.invoice_receipt_id ? (
-                    <small className="review-count">
-                      Falta recibo original
-                    </small>
-                  ) : null}
-                  {b.invoice_receipt_id && !b.invoice_number ? (
-                    <small className="review-count">
-                      Falta número del recibo
-                    </small>
-                  ) : null}
-                  {b.observed_reviews ? (
-                    <small className="review-count observed">
-                      {b.observed_reviews} comprobante observado
-                    </small>
-                  ) : b.pending_reviews ? (
-                    <small className="review-count">
-                      {b.pending_reviews} por revisar
-                    </small>
-                  ) : null}
-                </td>
-                <td>
-                  <button
-                    className="icon-button"
-                    onClick={() => onSelect(b.id)}
-                    aria-label={`Ver ${b.title}`}
+                  <td
+                    className={
+                      tab !== "paid" && (b.status === "Vencido" || isDueToday)
+                        ? "overdue"
+                        : tab !== "paid" && b.due_soon
+                          ? "due-soon"
+                          : ""
+                    }
                   >
-                    <ChevronRight size={17} />
-                  </button>
-                </td>
-              </tr>
-            ))}
+                    {tab === "paid"
+                      ? b.last_payment_date
+                        ? shortDate(b.last_payment_date)
+                        : shortDate(b.due_date)
+                      : shortDate(b.due_date)}
+                    {tab !== "paid" && isDueToday ? (
+                      <small className="due-today-tag">Vence hoy</small>
+                    ) : null}
+                  </td>
+                  {!compact ? (
+                    <td>
+                      <span>{b.category}</span>
+                      {b.category === "Proveedores" ? (
+                        <small className="provider-direct-hint">
+                          Pago directo disponible
+                        </small>
+                      ) : null}
+                    </td>
+                  ) : null}
+                  <td className="number">
+                    {money(b.amount_cents)}
+                    {!compact && b.paid_cents > 0 ? (
+                      <small>Pendiente {money(b.remaining_cents)}</small>
+                    ) : null}
+                  </td>
+                  <td>
+                    <Badge status={b.status} />
+                    {isPreviousMonth ? (
+                      <span className="badge amber">Mes anterior</span>
+                    ) : null}
+                    {isDueToday ? (
+                      <span className="badge red">Vence hoy</span>
+                    ) : null}
+                    {!isDueToday && b.due_soon ? (
+                      <span className="badge amber">Por vencer</span>
+                    ) : null}
+                    {b.simulated ? (
+                      <small className="review-count">
+                        Registro histórico de demostración
+                      </small>
+                    ) : null}
+                    {!b.invoice_receipt_id && b.category !== "Proveedores" ? (
+                      <small className="review-count">
+                        Falta recibo original
+                      </small>
+                    ) : null}
+                    {b.invoice_receipt_id && !b.invoice_number ? (
+                      <small className="review-count">
+                        Falta número del recibo
+                      </small>
+                    ) : null}
+                    {b.observed_reviews ? (
+                      <small className="review-count observed">
+                        {b.observed_reviews} comprobante observado
+                      </small>
+                    ) : b.pending_reviews ? (
+                      <small className="review-count">
+                        {b.pending_reviews} por revisar
+                      </small>
+                    ) : null}
+                  </td>
+                  <td>
+                    {tab === "paid" && !compact ? (
+                      <button
+                        className="text-button"
+                        onClick={() => onSelect(b.id)}
+                        aria-label={`Ver pago y voucher de ${b.title}`}
+                      >
+                        Ver pago y voucher
+                        <ChevronRight size={15} />
+                      </button>
+                    ) : (
+                      <button
+                        className="icon-button"
+                        onClick={() => onSelect(b.id)}
+                        aria-label={`Ver ${b.title}`}
+                      >
+                        <ChevronRight size={17} />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -270,8 +337,10 @@ export function BillTable({
         <Empty
           text={
             tab === "month"
-              ? "No hay deudas por pagar en este mes con los filtros elegidos. Consulta los pagos realizados en Pagados."
-              : "No hay recibos que coincidan con el periodo y los filtros. Cambia el mes o limpia la búsqueda."
+              ? "No tienes deudas pendientes en este mes ni de meses anteriores. Consulta las pagadas en la pestaña Reporte mensual (Pagadas)."
+              : tab === "paid"
+                ? `Todavía no hay deudas pagadas en ${month}. Cambia de mes o paga una deuda para ver su voucher aquí.`
+                : "No hay deudas vencidas pendientes con los filtros seleccionados."
           }
         />
       ) : null}
@@ -282,14 +351,35 @@ export function BillTable({
         </button>
       ) : (
         <div className="table-footer">
-          {filtered.length} {filtered.length === 1 ? "pago" : "pagos"} · Montos
-          expresados en soles (PEN).{" "}
-          {tab === "month" && includeFuture
-            ? "Desde " + month + ": deudas actuales y próximas"
-            : "Periodo " + month}
-          . Importe {money(visibleTotal)} · Falta pagar {money(visiblePending)}
+          {tab === "paid" ? (
+            <>
+              {filtered.length}{" "}
+              {filtered.length === 1 ? "deuda pagada" : "deudas pagadas"} en{" "}
+              {month} · Montos expresados en soles (PEN). Total pagado{" "}
+              {money(visibleTotal)}
+            </>
+          ) : (
+            <>
+              {filtered.length} {filtered.length === 1 ? "deuda" : "deudas"} sin
+              pagar · Montos expresados en soles (PEN).{" "}
+              {tab === "month" && includeFuture
+                ? "Incluye meses anteriores, actual y próximos"
+                : `Hasta ${month} (actual + arrastre impago)`}
+              . Importe {money(visibleTotal)} · Falta pagar{" "}
+              {money(visiblePending)}
+            </>
+          )}
         </div>
       )}
+      {showEmailModal ? (
+        <MonthlyReportEmailModal
+          month={month}
+          bills={available}
+          defaultEmail={userEmail}
+          onClose={() => setShowEmailModal(false)}
+          notify={notify || (() => {})}
+        />
+      ) : null}
     </section>
   );
 }

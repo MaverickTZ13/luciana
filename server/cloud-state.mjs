@@ -6,6 +6,7 @@ import {
 } from "./expenses.mjs";
 import { today, monthDate, status, remaining } from "./domain.mjs";
 import { financialEntities } from "./financial-entities.mjs";
+import { defaultPaymentMethods } from "./payment-methods.mjs";
 
 export function seedState() {
   const selected = today().slice(0, 7);
@@ -48,6 +49,19 @@ export function seedState() {
       receipt_format: "alphanumeric",
     });
   }
+  const providerStartId = suppliers.length + 1;
+  for (const [name, reference] of [
+    ["Distribuidora Norte SAC", "RUC 20601234567 · Proveedor comercial"],
+    ["Suministros Industriales Perú", "RUC 20609876543 · Insumos y repuestos"],
+  ]) {
+    suppliers.push({
+      id: suppliers.length + 1,
+      name,
+      category: "Proveedores",
+      reference,
+      receipt_format: "alphanumeric",
+    });
+  }
   const definitions = [
     ["Luz", 1, null, 20],
     ["Agua", 2, null, 22],
@@ -66,6 +80,12 @@ export function seedState() {
       active: 1,
     }),
   );
+  const shiftMonth = (baseMonth, delta) => {
+    const d = new Date(baseMonth + "-15T12:00:00Z");
+    d.setUTCMonth(d.getUTCMonth() + delta);
+    return d.toISOString().slice(0, 7);
+  };
+  const currentDate = today();
   const bills = templates.map((t) => ({
     id: t.id,
     title: t.title,
@@ -85,6 +105,34 @@ export function seedState() {
     approval: "approved",
     notes: "Dato ficticio para la demostración compartida.",
   }));
+  const prev1 = shiftMonth(selected, -1);
+  // Deuda de proveedor que vence HOY (pago directo a proveedor + notificación en dispositivo)
+  bills.push({
+    id: 7,
+    title: "Insumos de empaque",
+    supplier_id: providerStartId,
+    amount_cents: 45000,
+    paid_cents: 0,
+    due_date: currentDate,
+    month: selected,
+    template_id: null,
+    approval: "approved",
+    notes: "Vence hoy. Disponible para pago directo a proveedor desde el sistema.",
+  });
+  // Deuda impaga de proveedor del mes anterior (arrastre automático en vista por defecto)
+  bills.push({
+    id: 8,
+    title: "Pedido de mercadería mensual",
+    supplier_id: providerStartId + 1,
+    amount_cents: 82000,
+    paid_cents: 0,
+    due_date: monthDate(prev1, 22),
+    month: prev1,
+    template_id: null,
+    approval: "approved",
+    notes: "Deuda impaga del mes anterior pendiente de pago a proveedor.",
+  });
+  const paymentMethods = defaultPaymentMethods();
   return {
     suppliers,
     loans: [],
@@ -94,6 +142,9 @@ export function seedState() {
     bills,
     payments: [],
     receipts: [],
+    payment_methods: paymentMethods,
+    email_reports: [],
+    device_subscriptions: [],
     activity: [
       {
         id: 1,
@@ -109,9 +160,11 @@ export function seedState() {
       loans: 1,
       cash: 1,
       templates: 7,
-      bills: 7,
+      bills: bills.length + 1,
       payments: 1,
       receipts: 1,
+      payment_methods: paymentMethods.length + 1,
+      email_reports: 1,
       activity: 2,
     },
   };
@@ -234,6 +287,12 @@ export function dashboard(state, selected, role) {
     .map((b) => decorate(state, b))
     .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
   const bills = all.filter((b) => b.month === selected);
+  const previousUnpaid = all.filter(
+    (b) => b.month < selected && b.status !== "Pagado",
+  );
+  const dueToday = all.filter(
+    (b) => b.status !== "Pagado" && b.due_date === date,
+  );
   const week = all.filter(
     (b) => b.due_date >= date && b.due_date <= dateAfter(6),
   );
@@ -241,7 +300,15 @@ export function dashboard(state, selected, role) {
     today: date,
     month: selected,
     all_bills: all,
-    overview: expenseOverview(state, selected, bills),
+    overview: {
+      ...expenseOverview(state, selected, bills),
+      previous_unpaid_count: previousUnpaid.length,
+      previous_unpaid_cents: previousUnpaid.reduce(
+        (n, b) => n + (b.remaining_cents || 0),
+        0,
+      ),
+      due_today_count: dueToday.length,
+    },
     bills,
     settings: { mode: "administrative" },
     totals: {
@@ -256,6 +323,7 @@ export function dashboard(state, selected, role) {
       weekUndefined: week.filter((b) => b.amount_cents === null).length,
     },
     upcoming: all.filter((b) => b.status !== "Pagado").slice(0, 4),
+    due_today: dueToday,
     notifications: all.filter(
       (b) => b.status !== "Pagado" && b.due_date <= dateAfter(3),
     ),

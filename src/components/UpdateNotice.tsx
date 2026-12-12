@@ -39,7 +39,7 @@ export function UpdateNotice() {
   return available ? (
     <div className="update-notice" role="status">
       <span>
-        Hay una nueva versión de Clara. Guarda tu formulario y actualiza para
+        Hay una nueva versión de Luciana. Guarda tu formulario y actualiza para
         ver los cambios.
       </span>
       <button

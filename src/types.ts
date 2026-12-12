@@ -64,6 +64,9 @@ export type Payment = {
   funding_source?: "manager_funds" | "other_funds";
   cash_holder_id?: number | null;
   kind?: "simulated" | "recorded";
+  direct_payment?: boolean;
+  payment_method_id?: number;
+  payment_method_label?: string;
   payment_date?: string;
   id: number;
   amount_cents: number;
@@ -131,6 +134,75 @@ export type Activity = {
   created_at: string;
 };
 export type Settings = { mode: "administrative" };
+export type PaymentMethodConfig = {
+  id: number;
+  type: "wallet" | "card";
+  provider: string;
+  card_type?: "Débito" | "Crédito";
+  label: string;
+  holder: string;
+  phone_masked?: string;
+  last4: string;
+  expiry?: string;
+  active: boolean;
+  is_default: boolean;
+  created_by: string;
+  created_at: string;
+};
+
+export type EmailReportRecord = {
+  id: number;
+  month: string;
+  email: string;
+  filename: string;
+  receipt_id: number;
+  bill_count: number;
+  paid_count: number;
+  unpaid_count: number;
+  delivery_mode: "email_api" | "local_simulated";
+  status: string;
+  sent_by: string;
+  sent_at: string;
+};
+
+export type AnnualMonthCategory = {
+  total_cents: number;
+  paid_cents: number;
+  pending_cents: number;
+  overdue_cents: number;
+  count: number;
+};
+
+export type AnnualMonthEntry = {
+  month: string;
+  total_cents: number;
+  paid_cents: number;
+  pending_cents: number;
+  overdue_cents: number;
+  bill_count: number;
+  paid_count: number;
+  unpaid_count: number;
+  overdue_count: number;
+  categories: Record<string, AnnualMonthCategory>;
+  bills: Bill[];
+};
+
+export type AnnualReport = {
+  month: string;
+  range: { from: string; to: string };
+  totals: {
+    total_cents: number;
+    paid_cents: number;
+    pending_cents: number;
+    overdue_cents: number;
+    bill_count: number;
+    paid_count: number;
+    unpaid_count: number;
+  };
+  months: AnnualMonthEntry[];
+  email_reports: EmailReportRecord[];
+};
+
 export type Dashboard = {
   all_bills: Bill[];
   overview: {
@@ -144,6 +216,9 @@ export type Dashboard = {
     previous_month: string;
     previous_cents: number | null;
     change_cents: number | null;
+    previous_unpaid_count?: number;
+    previous_unpaid_cents?: number;
+    due_today_count?: number;
   };
   cash_summary: {
     delivered: number;
@@ -164,6 +239,7 @@ export type Dashboard = {
     weekUndefined: number;
   };
   upcoming: Bill[];
+  due_today?: Bill[];
   notifications: Bill[];
   activity: Activity[];
   settings: Omit<Settings, "payment">;

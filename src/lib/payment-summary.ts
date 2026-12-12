@@ -7,7 +7,7 @@ export async function downloadPaymentSummary(bills: Bill[], month: string) {
   );
   const link = document.createElement("a");
   link.href = url;
-  link.download = `clara-resumen-pagos-${month}.pdf`;
+  link.download = `luciana-resumen-pagos-${month}.pdf`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }

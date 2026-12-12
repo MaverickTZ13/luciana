@@ -10,6 +10,7 @@ await bundle({
   bundle: true,
   format: "esm",
   platform: "neutral",
+  mainFields: ["module", "main"],
   target: "es2022",
   external: ["node:crypto"],
   minify: true,

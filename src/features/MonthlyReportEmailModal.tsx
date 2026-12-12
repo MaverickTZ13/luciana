@@ -1,0 +1,180 @@
+import { useEffect, useState } from "react";
+import { Mail, FileText, Download, CheckCircle2, ExternalLink } from "lucide-react";
+import { Modal, Field, FormError, Submit } from "../components/ui";
+import { api, send, dateTime } from "../lib/api";
+import type { Bill, EmailReportRecord } from "../types";
+
+export function MonthlyReportEmailModal({
+  month,
+  bills,
+  defaultEmail,
+  onClose,
+  notify,
+}: {
+  month: string;
+  bills: Bill[];
+  defaultEmail: string;
+  onClose: () => void;
+  notify: (message: string) => void;
+}) {
+  const [email, setEmail] = useState(defaultEmail || "");
+  const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState("");
+  const [lastSent, setLastSent] = useState<EmailReportRecord | null>(null);
+  const [history, setHistory] = useState<EmailReportRecord[]>([]);
+
+  const monthBills = bills.filter((b) => b.month === month);
+  const paidCount = monthBills.filter((b) => b.status === "Pagado").length;
+  const unpaidCount = monthBills.length - paidCount;
+
+  useEffect(() => {
+    let active = true;
+    void api<EmailReportRecord[]>("/reports/emails")
+      .then((rows) => {
+        if (active) setHistory(rows);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const res = await send<{ ok: boolean; report: EmailReportRecord }>(
+        "/reports/send-email",
+        { month, email: email.trim() },
+      );
+      setLastSent(res.report);
+      setHistory((prev) => [res.report, ...prev.filter((x) => x.id !== res.report.id)]);
+      notify(`Reporte mensual PDF (${month}) enviado a ${res.report.email}.`);
+    } catch (err) {
+      setError((err as Error).message || "No se pudo enviar el reporte PDF.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDownload() {
+    setDownloading(true);
+    setError("");
+    try {
+      const { downloadPaymentSummary } = await import("../lib/payment-summary");
+      await downloadPaymentSummary(monthBills, month);
+    } catch (err) {
+      setError((err as Error).message || "No se pudo descargar el PDF.");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={`Reporte mensual PDF · ${month}`}
+      onClose={onClose}
+      busy={busy || downloading}
+      wide
+    >
+      <div className="form-body">
+        <div className="notice">
+          <strong>Incluye las deudas ya pagadas del mes</strong>
+          <p>
+            En la lista principal solo se muestran deudas pendientes y de meses
+            anteriores sin pagar. Este reporte PDF incluye el detalle completo de{" "}
+            <strong>{month}</strong>: <b>{paidCount}</b> pagadas y{" "}
+            <b>{unpaidCount}</b> pendientes/vencidas ({monthBills.length} en total).
+          </p>
+        </div>
+
+        <form onSubmit={handleSend} className="email-report-form">
+          <Field
+            label="Correo destinatario para el reporte mensual en PDF"
+            hint="Se adjunta automáticamente el archivo PDF generado del periodo seleccionado."
+          >
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="gerente@empresa.pe"
+              required
+              disabled={busy}
+            />
+          </Field>
+          <FormError message={error} />
+          <div className="form-actions">
+            <button
+              type="button"
+              className="button outline-green"
+              disabled={downloading || busy}
+              onClick={() => void handleDownload()}
+            >
+              <Download size={16} />
+              {downloading ? "Generando PDF…" : "Descargar PDF ahora"}
+            </button>
+            <Submit busy={busy}>
+              <Mail size={16} />
+              Enviar reporte PDF al correo
+            </Submit>
+          </div>
+        </form>
+
+        {lastSent ? (
+          <div className="direct-success-box" role="status">
+            <CheckCircle2 size={20} />
+            <div>
+              <strong>{lastSent.status}</strong>
+              <p>
+                Destinatario: <b>{lastSent.email}</b> · Archivo:{" "}
+                <code>{lastSent.filename}</code> ({lastSent.paid_count} pagadas,{" "}
+                {lastSent.unpaid_count} pendientes)
+              </p>
+              <a
+                className="text-button"
+                href={`/api/receipts/${lastSent.receipt_id}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <ExternalLink size={14} />
+                Abrir PDF enviado
+              </a>
+            </div>
+          </div>
+        ) : null}
+
+        {history.length ? (
+          <section className="detail-section">
+            <h3>Reportes PDF enviados recientemente</h3>
+            <div className="email-history-list">
+              {history.slice(0, 6).map((item) => (
+                <div className="email-history-row" key={item.id}>
+                  <div>
+                    <strong>
+                      <FileText size={14} /> Periodo {item.month} → {item.email}
+                    </strong>
+                    <small>
+                      {item.status} · {item.paid_count} pagadas / {item.unpaid_count}{" "}
+                      pendientes · {dateTime(item.sent_at)}
+                    </small>
+                  </div>
+                  <a
+                    className="text-button"
+                    href={`/api/receipts/${item.receipt_id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Ver PDF
+                    <ExternalLink size={13} />
+                  </a>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}

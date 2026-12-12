@@ -68,9 +68,13 @@ export function selectExpenses(
   return bills
     .filter(
       (b) =>
-        (tab === "month" && includeFuture
-          ? b.month >= month
-          : b.month === month) &&
+        (tab === "month"
+          ? includeFuture
+            ? true
+            : b.month <= month
+          : tab === "overdue"
+            ? b.month <= month
+            : b.month === month) &&
         (tab === "month"
           ? b.status !== "Pagado"
           : tab === "paid"

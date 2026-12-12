@@ -26,11 +26,23 @@ import {
   assertCorrection,
   reviewQueue,
 } from "./reviews.mjs";
-import { report } from "./reports.mjs";
+import { report, annualReport } from "./reports.mjs";
 import { handleTeam } from "./team.mjs";
 import { loanInput, createLoan, listLoans, archiveLoan } from "./loans.mjs";
 import { calculateSchedule } from "./loan-schedule.mjs";
 import { resetPresentation } from "./maintenance.mjs";
+import {
+  listPaymentMethods,
+  createPaymentMethod,
+  updatePaymentMethod,
+  deletePaymentMethod,
+  ensurePaymentMethods,
+  formatPaymentMethodLabel,
+} from "./payment-methods.mjs";
+import {
+  createPaymentSummary,
+  createDirectPaymentVoucher,
+} from "../shared/payment-summary.mjs";
 
 import {
   cashInput,
@@ -100,6 +112,7 @@ async function body(request) {
     fail("El archivo es demasiado grande.", 413);
   const content = await request.text();
   if (content.length > 7100000) fail("El archivo es demasiado grande.", 413);
+  if (!content.trim() && request.method === "DELETE") return {};
   try {
     return JSON.parse(content);
   } catch {
@@ -174,6 +187,30 @@ export async function handleRequest(request, env) {
           ),
         );
       }
+      if (path === "/reports/annual") {
+        owner(session);
+        return json(
+          annualReport(
+            state,
+            month.parse(url.searchParams.get("month") || today().slice(0, 7)),
+          ),
+        );
+      }
+      if (path === "/reports/emails") {
+        return json((state.email_reports || []).slice(0, 30));
+      }
+      if (path === "/payment-methods") {
+        return json(listPaymentMethods(state, user.role));
+      }
+      if (path === "/notifications/due-today") {
+        const currentDate = today();
+        const dueToday = state.bills
+          .filter((b) => activeExpense(state, b))
+          .map((b) => decorate(state, b))
+          .filter((b) => b.status !== "Pagado" && b.due_date === currentDate)
+          .sort((a, b) => a.id - b.id);
+        return json({ today: currentDate, due_today: dueToday });
+      }
       if (path === "/export") {
         owner(session);
         return json({ schema_version: 1, state });
@@ -244,6 +281,287 @@ export async function handleRequest(request, env) {
       fail("Ruta no encontrada.", 404);
     }
     const input = await body(request);
+    if (path === "/payment-methods" && method === "POST") {
+      owner(session);
+      return json(
+        await mutateState(env.DB, (state) =>
+          createPaymentMethod(state, input, user, addAudit),
+        ),
+        201,
+      );
+    }
+    const pmMatch = path.match(/^\/payment-methods\/(\d+)$/);
+    if (pmMatch && method === "PATCH") {
+      owner(session);
+      return json(
+        await mutateState(env.DB, (state) =>
+          updatePaymentMethod(state, Number(pmMatch[1]), input, user, addAudit),
+        ),
+      );
+    }
+    if (pmMatch && method === "DELETE") {
+      owner(session);
+      return json(
+        await mutateState(env.DB, (state) =>
+          deletePaymentMethod(state, Number(pmMatch[1]), user, addAudit),
+        ),
+      );
+    }
+    if (path === "/push/subscribe" && method === "POST") {
+      const sub = z
+        .object({
+          endpoint: z.string().trim().min(5).max(1000),
+          keys: z
+            .object({
+              p256dh: z.string().max(400).optional(),
+              auth: z.string().max(200).optional(),
+            })
+            .optional(),
+          device_label: z.string().trim().max(120).optional(),
+        })
+        .parse(input);
+      await mutateState(env.DB, (state) => {
+        state.device_subscriptions ||= [];
+        state.device_subscriptions = state.device_subscriptions.filter(
+          (x) => x.endpoint !== sub.endpoint,
+        );
+        state.device_subscriptions.unshift({
+          user_id: user.id,
+          role: user.role,
+          endpoint: sub.endpoint,
+          keys: sub.keys || null,
+          device_label: sub.device_label || "Navegador del dispositivo",
+          updated_at: new Date().toISOString(),
+        });
+        state.device_subscriptions = state.device_subscriptions.slice(0, 50);
+      });
+      return json({ ok: true }, 201);
+    }
+    if (path === "/push/subscribe" && method === "DELETE") {
+      const endpoint = typeof input?.endpoint === "string" ? input.endpoint : "";
+      await mutateState(env.DB, (state) => {
+        state.device_subscriptions = (state.device_subscriptions || []).filter(
+          (x) => (endpoint ? x.endpoint !== endpoint : x.user_id !== user.id),
+        );
+      });
+      return json({ ok: true });
+    }
+    if (method === "POST" && path === "/reports/send-email") {
+      const req = z
+        .object({
+          month,
+          email: z.string().trim().email().max(150),
+        })
+        .parse(input);
+      const { state } = await readState(env.DB);
+      const monthBills = state.bills
+        .filter((b) => activeExpense(state, b) && b.month === req.month)
+        .map((b) => decorate(state, b))
+        .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
+      const pdfBytes = await createPaymentSummary(monthBills, req.month);
+      const filename = `luciana-reporte-mensual-${req.month}.pdf`;
+      const key = `reports/${randomUUID()}.pdf`;
+      await env.BUCKET.put(key, pdfBytes, {
+        httpMetadata: { contentType: "application/pdf" },
+      });
+      let deliveryMode = "local_simulated";
+      let statusLabel = "Enviado por correo (entorno local)";
+      let providerId = null;
+      if (env.RESEND_API_KEY) {
+        const base64Pdf = Buffer.from(pdfBytes).toString("base64");
+        const fromAddress =
+          env.EMAIL_FROM || "Luciana Gestión de Pagos <onboarding@resend.dev>";
+        const paidCount = monthBills.filter((b) => b.status === "Pagado").length;
+        const unpaidCount = monthBills.length - paidCount;
+        const mailRes = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${env.RESEND_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from: fromAddress,
+            to: [req.email],
+            subject: `Luciana · Reporte mensual de deudas (${req.month})`,
+            html: `<p>Hola,</p><p>Adjuntamos el reporte mensual en PDF correspondiente al periodo <strong>${req.month}</strong>.</p><p>Resumen: ${monthBills.length} deudas registradas (${paidCount} pagadas y ${unpaidCount} pendientes/vencidas).</p><p>— Luciana Gestión de Pagos</p>`,
+            attachments: [{ filename, content: base64Pdf }],
+          }),
+        });
+        if (!mailRes.ok) {
+          await env.BUCKET.delete(key);
+          fail(
+            "No se pudo enviar el correo mediante el proveedor configurado. Verifica el remitente o la clave API.",
+            502,
+          );
+        }
+        const mailData = await mailRes.json().catch(() => ({}));
+        deliveryMode = "email_api";
+        statusLabel = "Enviado al correo";
+        providerId = mailData.id || null;
+      }
+      try {
+        const record = await mutateState(env.DB, (s) => {
+          const receipt_id = s.next.receipts++;
+          s.receipts.push({
+            id: receipt_id,
+            key,
+            name: filename,
+            mime: "application/pdf",
+          });
+          s.email_reports ||= [];
+          s.next.email_reports ||= s.email_reports.length + 1;
+          const paidCount = monthBills.filter((b) => b.status === "Pagado").length;
+          const entry = {
+            id: s.next.email_reports++,
+            month: req.month,
+            email: req.email,
+            filename,
+            receipt_id,
+            bill_count: monthBills.length,
+            paid_count: paidCount,
+            unpaid_count: monthBills.length - paidCount,
+            delivery_mode: deliveryMode,
+            status: statusLabel,
+            provider_id: providerId,
+            sent_by: actor,
+            sent_at: new Date().toISOString(),
+          };
+          s.email_reports.unshift(entry);
+          s.email_reports = s.email_reports.slice(0, 50);
+          addAudit(
+            s,
+            actor,
+            "Reporte mensual PDF enviado",
+            `${req.month} · ${req.email} (${paidCount} pagadas, ${monthBills.length - paidCount} pendientes)`,
+          );
+          return entry;
+        });
+        return json({ ok: true, report: record }, 201);
+      } catch (err) {
+        await env.BUCKET.delete(key);
+        throw err;
+      }
+    }
+    const directPayMatch = path.match(/^\/bills\/(\d+)\/direct-pay$/);
+    if (method === "POST" && directPayMatch) {
+      const id = Number(directPayMatch[1]);
+      const data = z
+        .object({
+          payment_method_id: z.number().int().positive(),
+          amount_cents: cents.optional(),
+        })
+        .parse(input);
+      const { state } = await readState(env.DB);
+      const previewBill = findBill(state, id);
+      const previewSupplier = state.suppliers.find(
+        (s) => s.id === previewBill.supplier_id,
+      );
+      const billCategory = previewBill.category || previewSupplier?.category;
+      if (billCategory !== "Proveedores")
+        fail(
+          "El pago directo desde el sistema está disponible únicamente para deudas de Proveedores.",
+          403,
+        );
+      const amount =
+        data.amount_cents ??
+        Math.max(0, (previewBill.amount_cents || 0) - previewBill.paid_cents);
+      assertPayable(previewBill, amount);
+      const previewMethod = ensurePaymentMethods(state).find(
+        (m) => m.id === data.payment_method_id && m.active,
+      );
+      if (!previewMethod)
+        fail(
+          "Selecciona una billetera digital o tarjeta activa configurada por el administrador.",
+          400,
+        );
+      const methodLabel = formatPaymentMethodLabel(previewMethod);
+      const paymentDate = today();
+      const operation = `DIR-${previewMethod.provider.toUpperCase()}-${paymentDate.replaceAll("-", "")}-${randomUUID().slice(0, 6).toUpperCase()}`;
+      const voucherBytes = await createDirectPaymentVoucher({
+        billTitle: previewBill.title,
+        supplier: previewSupplier?.name || "Proveedor",
+        category: billCategory,
+        amountCents: amount,
+        methodLabel,
+        operation,
+        paymentDate,
+        actor,
+      });
+      const voucherName = `comprobante-${operation.toLowerCase()}.pdf`;
+      const key = `direct-vouchers/${randomUUID()}.pdf`;
+      await env.BUCKET.put(key, voucherBytes, {
+        httpMetadata: { contentType: "application/pdf" },
+      });
+      try {
+        const result = await mutateState(env.DB, (s) => {
+          const bill = findBill(s, id);
+          const supplier = s.suppliers.find((x) => x.id === bill.supplier_id);
+          const category = bill.category || supplier?.category;
+          if (category !== "Proveedores")
+            fail(
+              "El pago directo desde el sistema está disponible únicamente para deudas de Proveedores.",
+              403,
+            );
+          assertPayable(bill, amount);
+          const pm = ensurePaymentMethods(s).find(
+            (m) => m.id === data.payment_method_id && m.active,
+          );
+          if (!pm)
+            fail(
+              "El medio de pago seleccionado ya no está disponible. Elige otro configurado por el administrador.",
+              409,
+            );
+          cap(s.payments, 300);
+          cap(s.receipts, 100);
+          const receipt_id = s.next.receipts++;
+          s.receipts.push({
+            id: receipt_id,
+            key,
+            name: voucherName,
+            mime: "application/pdf",
+          });
+          const label = formatPaymentMethodLabel(pm);
+          s.payments.push({
+            id: s.next.payments++,
+            bill_id: id,
+            amount_cents: amount,
+            method: pm.type === "wallet" ? pm.provider : `Tarjeta ${pm.provider}`,
+            funding_source: "other_funds",
+            kind: "recorded",
+            direct_payment: true,
+            payment_method_id: pm.id,
+            payment_method_label: label,
+            payment_date: paymentDate,
+            operation,
+            cash_holder_id: null,
+            receipt_id,
+            receipt_name: voucherName,
+            actor,
+            actor_id: user.id,
+            destination: {
+              supplier: supplier.name,
+              reference: bill.service_reference || supplier.reference || "",
+            },
+            review_status: "verified",
+            review_revision: 0,
+            review_events: [],
+            created_at: new Date().toISOString(),
+          });
+          bill.paid_cents += amount;
+          addAudit(
+            s,
+            actor,
+            "Pago directo a proveedor",
+            `${bill.title} · S/ ${(amount / 100).toFixed(2)} · ${label} · ${operation}`,
+          );
+          return { ok: true, operation, receipt_id, method_label: label };
+        });
+        return json(result, 201);
+      } catch (err) {
+        await env.BUCKET.delete(key);
+        throw err;
+      }
+    }
     if (method === "POST" && path === "/maintenance/reset-records")
       return json(await resetPresentation(env, user, input));
     const loanAction = path.match(/^\/loans\/(\d+)\/(archive|restore)$/);

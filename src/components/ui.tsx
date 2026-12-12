@@ -35,7 +35,7 @@ export function Brand() {
         <i />
       </span>
       <span>
-        Clara<small>Gestión de pagos</small>
+        Luciana<small>Gestión de pagos</small>
       </span>
     </div>
   );

@@ -101,11 +101,12 @@ test("Rendered manager and assistant screens expose only administrative actions 
     for (const label of [
       "Deudas del mes",
       "Vencidos",
-      "Pagados",
       "Control de efectivo",
       "Préstamos",
     ])
       assert.ok(html.includes(label));
+    assert.equal(html.includes("Gráfico y reportes"), role === "owner");
+    assert.equal(html.includes("Validar vouchers"), role === "owner");
     for (const label of [
       "Izipay",
       "Recargar saldo",
@@ -120,8 +121,9 @@ test("Rendered manager and assistant screens expose only administrative actions 
       [...html.matchAll(/<button[^>]*role="tab"[^>]*>([^<]+)/g)].map(
         (x) => x[1],
       ),
-      ["Deudas del mes", "Vencidos", "Pagados"],
+      ["Deudas del mes", "Vencidos", "Reporte mensual (Pagadas)"],
     );
+    assert.ok(html.includes("Enviar reporte PDF"));
     assert.ok(html.includes("Resumen PDF"));
     assert.ok(html.includes("Incluir deudas de los próximos meses"));
     assert.ok(html.includes("DEUDA-VIGENTE"));
@@ -168,9 +170,10 @@ test("Rendered manager and assistant screens expose only administrative actions 
       role === "assistant",
     );
     assert.equal(
-      settings.includes("Control administrativo"),
-      role === "assistant",
+      settings.includes("Billeteras digitales y tarjetas"),
+      role === "owner",
     );
+    assert.ok(settings.includes("Notificaciones en el dispositivo"));
     assert.equal(settings.includes("Nueva entidad"), role === "assistant");
     assert.equal(settings.includes("Editar entidad"), role === "assistant");
     assert.ok(settings.includes("Acceso de tu cuenta"));
@@ -187,8 +190,8 @@ test("Rendered manager and assistant screens expose only administrative actions 
     assert.equal(loans.includes("Registrar préstamo"), role === "assistant");
     assert.ok(loans.includes("el gerente supervisa"));
     if (role === "owner") {
-      assert.ok(html.includes("Pagos realizados en el mes"));
-      assert.ok(html.includes("1,250.75"));
+      assert.ok(html.includes("Gráfico y reportes"));
+      assert.ok(html.includes("Enviar reporte PDF"));
     }
   }
   const login = m.renderToStaticMarkup(e(m.Login, { onLogin: () => {} }));
