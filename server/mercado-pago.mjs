@@ -1,4 +1,10 @@
-import { MercadoPagoConfig, Preference, Payment, Customer } from "mercadopago";
+import {
+  MercadoPagoConfig,
+  Preference,
+  Payment,
+  Customer,
+  CardToken,
+} from "mercadopago";
 import { z } from "zod";
 
 const fail = (message, status = 400) => {
@@ -342,6 +348,66 @@ export async function saveCardToMercadoPagoVault(env, data) {
     ),
     mp_security_code_length: Number(card.security_code?.length || 3),
   };
+}
+
+export const savedCardOneClickInput = z.object({
+  bill_id: z.number().int().positive(),
+  saved_method_id: z.number().int().positive(),
+  transaction_amount: z.coerce.number().min(1).max(50000),
+  token: z.string().trim().min(6).max(200).optional(),
+});
+
+export async function createOneClickSavedCardToken(
+  env,
+  { card_id, customer_id },
+) {
+  const token = String(env.MP_ACCESS_TOKEN || "").trim();
+  if (!token) {
+    fail("Falta configurar MP_ACCESS_TOKEN en el servidor.", 503);
+  }
+  const client = new MercadoPagoConfig({ accessToken: token });
+  const cardTokens = new CardToken(client);
+  try {
+    const res = await cardTokens.create({
+      body: {
+        card_id: String(card_id),
+        customer_id: String(customer_id),
+      },
+    });
+    if (!res?.id) {
+      throw Object.assign(
+        new Error(
+          "Tu banco solicita confirmar el código de seguridad (CVV) para esta tarjeta.",
+        ),
+        { status: 402, requires_cvv: true },
+      );
+    }
+    return String(res.id);
+  } catch (err) {
+    if (err?.requires_cvv) throw err;
+    const rawMsg = String(
+      err?.cause?.[0]?.description || err?.message || "",
+    ).toLowerCase();
+    const needsCvv =
+      rawMsg.includes("security") ||
+      rawMsg.includes("cvv") ||
+      rawMsg.includes("card_token") ||
+      rawMsg.includes("parameter") ||
+      rawMsg.includes("required") ||
+      rawMsg.includes("invalid");
+    if (needsCvv) {
+      throw Object.assign(
+        new Error(
+          "Tu banco requiere confirmar el CVV de 3 dígitos por seguridad PCI. Todos los demás datos ya están llenos.",
+        ),
+        { status: 402, requires_cvv: true },
+      );
+    }
+    fail(
+      `Mercado Pago: ${err?.cause?.[0]?.description || err?.message || "No se pudo tokenizar la tarjeta guardada."}`,
+      502,
+    );
+  }
 }
 
 export async function removeCardFromMercadoPagoVault(env, customerId, cardId) {

@@ -3362,3 +3362,145 @@ button.role-metric:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* === Vista lado a lado: Tarjetas guardadas + Formulario autocompletado === */
+.cards-side-by-side {
+  display: grid;
+  grid-template-columns: minmax(210px, 0.85fr) minmax(0, 1.45fr);
+  gap: 16px;
+  align-items: start;
+}
+.cards-sidebar-picker {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+}
+.cards-sidebar-title {
+  display: grid;
+  gap: 2px;
+}
+.cards-sidebar-title strong {
+  font-size: 13px;
+}
+.cards-sidebar-title small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.side-card-tile {
+  text-align: left;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  padding: 11px 13px;
+  color: #fff;
+  cursor: pointer;
+  display: grid;
+  gap: 6px;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+.side-card-tile:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.18);
+}
+.side-card-tile.selected {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.28), 0 8px 18px rgba(15, 23, 42, 0.18);
+}
+.side-card-tile.brand-visa {
+  background: linear-gradient(135deg, #132a5e 0%, #1d4ed8 60%, #0ea5e9 100%);
+}
+.side-card-tile.brand-mastercard {
+  background: linear-gradient(135deg, #1f2937 0%, #991b1b 60%, #ea580c 100%);
+}
+.side-card-tile.brand-amex {
+  background: linear-gradient(135deg, #0f4c5c 0%, #0d9488 60%, #14b8a6 100%);
+}
+.side-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.side-card-pill {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.side-card-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+}
+.side-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  opacity: 0.92;
+}
+.side-card-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-card-new-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.side-card-new-btn.selected,
+.side-card-new-btn:hover {
+  border-color: var(--green);
+  color: var(--green);
+  background: #edf7f2;
+}
+.cards-form-panel {
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+.autofill-inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.autofilled-input {
+  background: #f2fbf6 !important;
+  border-color: #9dd4be !important;
+  color: #133c2e !important;
+  font-weight: 600;
+}
+.autofilled-input.cvv-ok {
+  background: #e6f7ef !important;
+  border-color: var(--green) !important;
+  color: var(--green) !important;
+}
+@media (max-width: 780px) {
+  .cards-side-by-side,
+  .autofill-inputs-grid {
+    grid-template-columns: 1fr;
+  }
+}

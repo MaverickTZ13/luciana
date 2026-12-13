@@ -60,6 +60,8 @@ import {
   saveVaultCardInput,
   saveCardToMercadoPagoVault,
   removeCardFromMercadoPagoVault,
+  savedCardOneClickInput,
+  createOneClickSavedCardToken,
 } from "./mercado-pago.mjs";
 
 import {
@@ -715,6 +717,180 @@ export async function handleRequest(request, env, ctx = null) {
             s,
             actor,
             "Pago directo real Mercado Pago",
+            `${bill.title} · S/ ${(rem / 100).toFixed(2)} · ${methodLabel} · ${operation}`,
+          );
+          return {
+            ok: true,
+            status: "approved",
+            payment_id: mpId,
+            operation,
+            receipt_id,
+            method_label: methodLabel,
+            charged_pen: chargedAmount,
+          };
+        });
+        return json(saved, 201);
+      } catch (err) {
+        await env.BUCKET.delete(key);
+        throw err;
+      }
+    }
+    if (method === "POST" && path === "/mercado-pago/pagar-tarjeta-guardada") {
+      const data = savedCardOneClickInput.parse(input);
+      const { state: previewState } = await readState(env.DB);
+      const previewBill = findBill(previewState, data.bill_id);
+      const previewSupplier = previewState.suppliers.find(
+        (s) => s.id === previewBill.supplier_id,
+      );
+      const category = previewBill.category || previewSupplier?.category;
+      if (category !== "Proveedores") {
+        fail(
+          "El pago directo desde el sistema está disponible únicamente para deudas de Proveedores.",
+          403,
+        );
+      }
+      const rem = Math.max(
+        0,
+        (previewBill.amount_cents || 0) - previewBill.paid_cents,
+      );
+      assertPayable(previewBill, rem);
+      const methods = ensurePaymentMethods(previewState);
+      const savedCard = methods.find(
+        (m) =>
+          m.id === data.saved_method_id &&
+          m.active &&
+          m.type === "card" &&
+          m.mp_card_id &&
+          m.mp_customer_id,
+      );
+      if (!savedCard) {
+        fail(
+          "La tarjeta guardada en bóveda de Mercado Pago no existe o está inactiva.",
+          404,
+        );
+      }
+      let cardToken = data.token || "";
+      if (!cardToken) {
+        try {
+          cardToken = await createOneClickSavedCardToken(env, {
+            card_id: savedCard.mp_card_id,
+            customer_id: savedCard.mp_customer_id,
+          });
+        } catch (err) {
+          if (err?.requires_cvv) {
+            return json({
+              ok: false,
+              requires_cvv: true,
+              message: err.message,
+            });
+          }
+          throw err;
+        }
+      }
+      const chargedAmount =
+        data.transaction_amount >= 2 && data.transaction_amount <= 50
+          ? Number(data.transaction_amount.toFixed(2))
+          : 2.0;
+      const mpResult = await processDirectMercadoPagoPayment(
+        env,
+        {
+          bill_id: data.bill_id,
+          token: cardToken,
+          payment_method_id: savedCard.mp_payment_method_id || undefined,
+          issuer_id: savedCard.mp_issuer_id || undefined,
+          installments: 1,
+          transaction_amount: chargedAmount,
+          payer: {
+            type: "customer",
+            id: savedCard.mp_customer_id,
+            email: savedCard.mp_payer_email || "pagos@luciana.pe",
+          },
+        },
+        {
+          description: `Pago referencial · ${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
+          external_reference: `bill-${previewBill.id}`,
+          idempotencyKey: randomUUID(),
+        },
+      );
+      if (mpResult.status !== "approved") {
+        if (
+          !data.token &&
+          (mpResult.status_detail === "cc_rejected_bad_filled_security_code" ||
+            mpResult.status_detail === "cc_rejected_call_for_authorize")
+        ) {
+          return json({
+            ok: false,
+            requires_cvv: true,
+            message:
+              "Tu banco solicitó confirmar el CVV de 3 dígitos para autorizar este pago. Todos los demás datos siguen llenos.",
+          });
+        }
+        fail(
+          translateMercadoPagoDetail(mpResult.status_detail, mpResult.status),
+          402,
+        );
+      }
+      const mpId = String(mpResult.id);
+      const operation = `MP-${mpId}`;
+      const methodLabel = `${savedCard.label} (Mercado Pago · •••• ${savedCard.last4} · cobro referencial S/ ${chargedAmount.toFixed(2)})`;
+      const paymentDate = today();
+      const voucherBytes = await createDirectPaymentVoucher({
+        billTitle: previewBill.title,
+        supplier: previewSupplier?.name || "Proveedor",
+        category,
+        amountCents: rem,
+        methodLabel,
+        operation,
+        paymentDate,
+        actor,
+      });
+      const voucherName = `comprobante-mercadopago-${mpId}.pdf`;
+      const key = `direct-vouchers/${randomUUID()}.pdf`;
+      await env.BUCKET.put(key, voucherBytes, {
+        httpMetadata: { contentType: "application/pdf" },
+      });
+      try {
+        const saved = await mutateState(env.DB, (s) => {
+          const bill = findBill(s, data.bill_id);
+          const supplier = s.suppliers.find((x) => x.id === bill.supplier_id);
+          assertPayable(bill, rem);
+          const receipt_id = s.next.receipts++;
+          s.receipts.push({
+            id: receipt_id,
+            key,
+            name: voucherName,
+            mime: "application/pdf",
+          });
+          s.payments.push({
+            id: s.next.payments++,
+            bill_id: data.bill_id,
+            amount_cents: rem,
+            method: `${savedCard.provider} ${savedCard.card_type || ""}`.trim(),
+            funding_source: "other_funds",
+            kind: "recorded",
+            direct_payment: true,
+            payment_method_label: methodLabel,
+            payment_date: paymentDate,
+            operation,
+            cash_holder_id: null,
+            receipt_id,
+            receipt_name: voucherName,
+            actor,
+            actor_id: user.id,
+            destination: {
+              supplier: supplier?.name || "Proveedor",
+              reference: bill.service_reference || supplier?.reference || "",
+            },
+            review_status: user.role === "owner" ? "verified" : "pending",
+            review_revision: 0,
+            review_events: [],
+            created_at: new Date().toISOString(),
+          });
+          bill.paid_cents += rem;
+          addAudit(
+            s,
+            actor,
+            "Pago 1 clic con tarjeta guardada Mercado Pago",
             `${bill.title} · S/ ${(rem / 100).toFixed(2)} · ${methodLabel} · ${operation}`,
           );
           return {
