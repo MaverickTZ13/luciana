@@ -122,30 +122,6 @@ export function App() {
       today: snapshot?.today || "",
     };
   }, [snapshot]);
-  const hasDueToday = Boolean(snapshot?.due_today?.length);
-  useEffect(() => {
-    if (!user || !hasDueToday || deviceNotifState !== "granted") return;
-    const fire = () => {
-      const current = dueTodayRef.current;
-      if (current.bills.length) {
-        void notifyDueTodayOnDevice(current.bills, current.today, {
-          force: true,
-        });
-      }
-    };
-    fire();
-    const timer = setInterval(fire, 10000);
-    const onClose = () => {
-      if (dueTodayRef.current.bills.length) {
-        triggerCloseTabBackgroundPush();
-      }
-    };
-    window.addEventListener("pagehide", onClose);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("pagehide", onClose);
-    };
-  }, [user, hasDueToday, deviceNotifState]);
   const handleEnableDeviceNotifications = useCallback(async () => {
     const result = await enableDeviceNotifications();
     setDeviceNotifState(result.permission);
@@ -192,6 +168,45 @@ export function App() {
       if (version === requestVersion.current) setError((e as Error).message);
     }
   }, [user, month]);
+  const hasDueToday = Boolean(snapshot?.due_today?.length);
+  useEffect(() => {
+    if (!user || !hasDueToday || deviceNotifState !== "granted") return;
+    let active = true;
+    const fire = async () => {
+      try {
+        const fresh = await api<{ today: string; due_today: Bill[] }>(
+          "/notifications/due-today",
+        );
+        if (!active) return;
+        dueTodayRef.current = {
+          bills: fresh.due_today || [],
+          today: fresh.today || "",
+        };
+        if (fresh.due_today?.length) {
+          await notifyDueTodayOnDevice(fresh.due_today, fresh.today, {
+            force: true,
+          });
+        } else {
+          void refresh();
+        }
+      } catch {
+        // Ignore transient network errors while polling due-today alerts.
+      }
+    };
+    void fire();
+    const timer = setInterval(() => void fire(), 10000);
+    const onClose = () => {
+      if (dueTodayRef.current.bills.length) {
+        triggerCloseTabBackgroundPush();
+      }
+    };
+    window.addEventListener("pagehide", onClose);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("pagehide", onClose);
+    };
+  }, [user, hasDueToday, deviceNotifState, refresh]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
