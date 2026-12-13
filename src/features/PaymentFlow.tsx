@@ -32,6 +32,7 @@ export function DirectProviderPayment({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [mpBusy, setMpBusy] = useState(false);
+  const [mpRefAmount, setMpRefAmount] = useState<number>(2);
   const [mpStatus, setMpStatus] = useState<{
     configured: boolean;
     mode: string;
@@ -78,7 +79,7 @@ export function DirectProviderPayment({
         bill_id: bill.id,
         title: `Pago referencial · ${bill.title} (${bill.supplier})`,
         quantity: 1,
-        unit_price: 1.0,
+        unit_price: mpRefAmount,
       });
       if (!res.init_point) {
         throw new Error("Mercado Pago no devolvió el enlace de pago.");
@@ -131,18 +132,31 @@ export function DirectProviderPayment({
         <div className="mp-checkout-copy">
           <strong>
             <CreditCard size={16} /> Pagar con tarjeta / Yape vía Mercado Pago
-            (Cobro referencial S/ 1.00)
+            (Cobro referencial S/ {mpRefAmount.toFixed(2)})
           </strong>
           <small>
-            Cobra el monto mínimo referencial permitido por Mercado Pago Perú (
-            <strong>S/ 1.00</strong>) para validar tu tarjeta/Yape y marcar como
-            pagada la deuda de {money(bill.remaining_cents)}.
+            Cobra un monto referencial mínimo en soles (PEN) que supera la
+            comisión de Mercado Pago Perú para validar tu tarjeta/Yape y marcar
+            como pagada la deuda de {money(bill.remaining_cents)}.
             {mpStatus
               ? mpStatus.configured
                 ? ` · Conectado (${mpStatus.mode === "sandbox" ? "Modo prueba" : "Producción"})`
                 : " · Configura MP_ACCESS_TOKEN para activar"
               : ""}
           </small>
+        </div>
+        <div className="chart-mode-pills" role="group" aria-label="Monto referencial Mercado Pago">
+          {[2, 5].map((amt) => (
+            <button
+              key={amt}
+              type="button"
+              className={`chart-pill ${mpRefAmount === amt ? "active" : ""}`}
+              disabled={mpBusy || busy}
+              onClick={() => setMpRefAmount(amt)}
+            >
+              S/ {amt.toFixed(2)} {amt === 2 ? "(Mínimo)" : "(Tarjetas)"}
+            </button>
+          ))}
         </div>
         <button
           type="button"
@@ -153,7 +167,7 @@ export function DirectProviderPayment({
           <CreditCard size={17} />
           {mpBusy
             ? "Conectando con Mercado Pago…"
-            : "Pagar S/ 1.00 referencial con Mercado Pago"}
+            : `Pagar S/ ${mpRefAmount.toFixed(2)} referencial con Mercado Pago`}
           <ExternalLink size={15} />
         </button>
       </div>

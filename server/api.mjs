@@ -566,15 +566,17 @@ export async function handleRequest(request, env, ctx = null) {
         const rem = Math.max(0, (bill.amount_cents || 0) - bill.paid_cents);
         assertPayable(bill, rem);
         const debtSol = (rem / 100).toFixed(2);
+        const requestedRef = Number(parsed.unit_price || 2);
+        // Mínimo real en Mercado Pago Perú que supera la comisión fija (S/ 1.00 + 3.99% + IGV)
+        const refAmount = requestedRef >= 2 && requestedRef <= 50 ? Number(requestedRef.toFixed(2)) : 2.0;
         title =
           title ||
           `Pago referencial · ${bill.title} (Deuda S/ ${debtSol})`;
         description =
           description ||
-          `Cobro referencial mínimo Mercado Pago (S/ 1.00) por ${bill.title} - ${supplier?.name || "Proveedor"} (monto deuda S/ ${debtSol})`;
+          `Cobro referencial Mercado Pago (S/ ${refAmount.toFixed(2)}) por ${bill.title} - ${supplier?.name || "Proveedor"} (monto deuda S/ ${debtSol})`;
         quantity = 1;
-        // Monto mínimo oficial de Mercado Pago Perú para tarjetas y Yape (S/ 1.00)
-        unit_price = 1.0;
+        unit_price = refAmount;
       }
       const result = await createCheckoutPreference(
         env,
