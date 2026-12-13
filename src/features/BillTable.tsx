@@ -37,6 +37,7 @@ export function BillTable({
   const [tab, setTab] = useState("month"),
     [query, setQuery] = useState(""),
     [includeFuture, setIncludeFuture] = useState(false),
+    [completeFilter, setCompleteFilter] = useState<"all" | "paid" | "unpaid">("all"),
     [exporting, setExporting] = useState(false),
     [exportError, setExportError] = useState(""),
     [showEmailModal, setShowEmailModal] = useState(false),
@@ -46,9 +47,38 @@ export function BillTable({
     ["month", "Deudas del mes"],
     ["overdue", "Vencidos"],
     ["paid", "Reporte mensual (Pagadas)"],
+    ["complete", "Todas por mes"],
   ];
   const scope = { month, category, query, includeFuture };
-  const filtered = selectExpenses(available, { ...scope, tab }) as Bill[];
+  const allMatching = available
+    .filter(
+      (b) =>
+        (category === "all" || b.category === category) &&
+        `${b.title} ${b.supplier} ${b.invoice_number || ""} ${b.month}`
+          .toLocaleLowerCase()
+          .includes(query.toLocaleLowerCase()),
+    )
+    .sort((a, b) => b.month.localeCompare(a.month) || a.due_date.localeCompare(b.due_date) || a.id - b.id);
+  const completeFiltered = allMatching.filter((b) =>
+    completeFilter === "paid"
+      ? b.status === "Pagado"
+      : completeFilter === "unpaid"
+        ? b.status !== "Pagado"
+        : true,
+  );
+  const groupedByMonth = (() => {
+    const map = new Map<string, Bill[]>();
+    for (const b of completeFiltered) {
+      const list = map.get(b.month) || [];
+      list.push(b);
+      map.set(b.month, list);
+    }
+    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  })();
+  const filtered =
+    tab === "complete"
+      ? completeFiltered
+      : (selectExpenses(available, { ...scope, tab }) as Bill[]);
   const visibleTotal = filtered.reduce(
     (sum, b) => sum + (b.amount_cents || 0),
     0,
@@ -59,15 +89,26 @@ export function BillTable({
   );
   const prevUnpaidCount = filtered.filter((b) => b.month < month).length;
 
+  const formatMonthHeading = (ym: string) => {
+    const label = new Intl.DateTimeFormat("es-PE", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(ym + "-15T12:00:00Z"));
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  };
+
   return (
     <section className="panel payments-panel">
       <div className="panel-title">
         <h2>
-          {tab === "paid"
-            ? `Reporte mensual · Pagadas (${month})`
-            : tab === "overdue"
-              ? "Deudas vencidas"
-              : "Deudas pendientes"}
+          {tab === "complete"
+            ? "Historial completo por mes (pagadas y no pagadas)"
+            : tab === "paid"
+              ? `Reporte mensual · Pagadas (${month})`
+              : tab === "overdue"
+                ? "Deudas vencidas"
+                : "Deudas pendientes"}
         </h2>
         {!compact ? (
           <div className="button-row report-export-actions">
@@ -116,7 +157,10 @@ export function BillTable({
       <FormError message={exportError} />
       <div className="tabs" role="tablist" aria-label="Estado de pagos">
         {tabs.map(([id, label]) => {
-          const count = selectExpenses(available, { ...scope, tab: id }).length;
+          const count =
+            id === "complete"
+              ? allMatching.length
+              : selectExpenses(available, { ...scope, tab: id }).length;
           return (
             <button
               key={id}
@@ -132,14 +176,42 @@ export function BillTable({
         })}
       </div>
       <p className="expense-filter-hint">
-        {tab === "month"
-          ? includeFuture
-            ? "Mostrando deudas no pagadas de meses anteriores, del mes actual y de próximos meses. Las deudas ya pagadas se consultan en la pestaña Reporte mensual (Pagadas) y en el PDF enviado al correo."
-            : `Mostrando deudas no pagadas de ${month} más las deudas impagas de meses anteriores${prevUnpaidCount ? ` (${prevUnpaidCount} de meses anteriores)` : ""}. Las deudas ya pagadas no se muestran aquí por defecto; consulta el reporte mensual PDF.`
-          : tab === "paid"
-            ? `Vista previa del reporte mensual PDF de ${month}: deudas ya pagadas con acceso directo a sus datos de pago y voucher interactivo.`
-            : "Deudas vencidas aún no pagadas del mes actual y de meses anteriores."}
+        {tab === "complete"
+          ? "Vista completa agrupada por mes: incluye todas las deudas pagadas y no pagadas de cada periodo."
+          : tab === "month"
+            ? includeFuture
+              ? "Mostrando deudas no pagadas de meses anteriores, del mes actual y de próximos meses. Las deudas ya pagadas se consultan en la pestaña Reporte mensual (Pagadas) y en el PDF enviado al correo."
+              : `Mostrando deudas no pagadas de ${month} más las deudas impagas de meses anteriores${prevUnpaidCount ? ` (${prevUnpaidCount} de meses anteriores)` : ""}. Las deudas ya pagadas no se muestran aquí por defecto; consulta el reporte mensual PDF.`
+            : tab === "paid"
+              ? `Vista previa del reporte mensual PDF de ${month}: deudas ya pagadas con acceso directo a sus datos de pago y voucher interactivo.`
+              : "Deudas vencidas aún no pagadas del mes actual y de meses anteriores."}
       </p>
+      {tab === "complete" ? (
+        <div className="complete-status-pills" role="group" aria-label="Filtrar estado en vista completa">
+          {(
+            [
+              ["all", `Todas (${allMatching.length})`],
+              [
+                "paid",
+                `Pagadas (${allMatching.filter((b) => b.status === "Pagado").length})`,
+              ],
+              [
+                "unpaid",
+                `No pagadas (${allMatching.filter((b) => b.status !== "Pagado").length})`,
+              ],
+            ] as ["all" | "paid" | "unpaid", string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`chart-pill ${completeFilter === id ? "active" : ""}`}
+              onClick={() => setCompleteFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {tab === "paid" && !compact ? (
         <div className="paid-report-banner">
           <span>
@@ -198,6 +270,104 @@ export function BillTable({
           </select>
         </label>
       </div>
+      {tab === "complete" ? (
+        <div className="month-groups-list">
+          {groupedByMonth.map(([groupMonth, groupBills]) => {
+            const gTotal = groupBills.reduce((s, b) => s + (b.amount_cents || 0), 0);
+            const gPaid = groupBills.reduce((s, b) => s + (b.paid_cents || 0), 0);
+            const gPending = groupBills.reduce((s, b) => s + (b.remaining_cents || 0), 0);
+            const gPaidCount = groupBills.filter((b) => b.status === "Pagado").length;
+            const gUnpaidCount = groupBills.length - gPaidCount;
+            return (
+              <div className="month-group-card" key={groupMonth}>
+                <div className="month-group-header">
+                  <div>
+                    <h3>{formatMonthHeading(groupMonth)}</h3>
+                    <small className="muted">
+                      {groupMonth} · {groupBills.length}{" "}
+                      {groupBills.length === 1 ? "deuda" : "deudas"} (
+                      <b>{gPaidCount} pagadas</b> · <b>{gUnpaidCount} no pagadas</b>)
+                    </small>
+                  </div>
+                  <div className="month-group-totals">
+                    <span>
+                      Total: <strong>{money(gTotal)}</strong>
+                    </span>
+                    <span className="tone-green">
+                      Pagado: <strong>{money(gPaid)}</strong>
+                    </span>
+                    <span className="tone-amber">
+                      Pendiente: <strong>{money(gPending)}</strong>
+                    </span>
+                  </div>
+                </div>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Concepto</th>
+                        <th>Vencimiento</th>
+                        <th>Categoría</th>
+                        <th className="number">Monto / pendiente</th>
+                        <th>Estado</th>
+                        <th>
+                          <span className="sr-only">Detalle</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {groupBills.map((b) => (
+                        <tr key={b.id}>
+                          <td>
+                            <button
+                              className="concept-button"
+                              onClick={() => onSelect(b.id)}
+                            >
+                              <BillIcon title={b.title} category={b.category} />
+                              <span>
+                                <strong>{b.title}</strong>
+                                <small>{b.supplier}</small>
+                              </span>
+                            </button>
+                          </td>
+                          <td className={b.status === "Vencido" ? "overdue" : ""}>
+                            {shortDate(b.due_date)}
+                            {b.last_payment_date ? (
+                              <small className="muted-block">
+                                Pagado: {shortDate(b.last_payment_date)}
+                              </small>
+                            ) : null}
+                          </td>
+                          <td>{b.category}</td>
+                          <td className="number">
+                            {money(b.amount_cents)}
+                            {b.remaining_cents ? (
+                              <small>Pendiente {money(b.remaining_cents)}</small>
+                            ) : null}
+                          </td>
+                          <td>
+                            <Badge status={b.status} />
+                          </td>
+                          <td>
+                            <button
+                              className="text-button"
+                              onClick={() => onSelect(b.id)}
+                              aria-label={`Ver ${b.title}`}
+                            >
+                              {b.paid_cents > 0 ? "Ver pago y voucher" : "Ver / Pagar"}
+                              <ChevronRight size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
       <div className="table-scroll">
         <table>
           <thead>
@@ -333,14 +503,17 @@ export function BillTable({
           </tbody>
         </table>
       </div>
+      )}
       {!filtered.length ? (
         <Empty
           text={
-            tab === "month"
-              ? "No tienes deudas pendientes en este mes ni de meses anteriores. Consulta las pagadas en la pestaña Reporte mensual (Pagadas)."
-              : tab === "paid"
-                ? `Todavía no hay deudas pagadas en ${month}. Cambia de mes o paga una deuda para ver su voucher aquí.`
-                : "No hay deudas vencidas pendientes con los filtros seleccionados."
+            tab === "complete"
+              ? "No hay deudas registradas que coincidan con el filtro elegido."
+              : tab === "month"
+                ? "No tienes deudas pendientes en este mes ni de meses anteriores. Consulta las pagadas en la pestaña Reporte mensual (Pagadas)."
+                : tab === "paid"
+                  ? `Todavía no hay deudas pagadas en ${month}. Cambia de mes o paga una deuda para ver su voucher aquí.`
+                  : "No hay deudas vencidas pendientes con los filtros seleccionados."
           }
         />
       ) : null}
@@ -351,7 +524,15 @@ export function BillTable({
         </button>
       ) : (
         <div className="table-footer">
-          {tab === "paid" ? (
+          {tab === "complete" ? (
+            <>
+              {filtered.length}{" "}
+              {filtered.length === 1 ? "deuda" : "deudas"} en{" "}
+              {groupedByMonth.length}{" "}
+              {groupedByMonth.length === 1 ? "mes" : "meses"} · Importe total{" "}
+              {money(visibleTotal)} · Pendiente {money(visiblePending)}
+            </>
+          ) : tab === "paid" ? (
             <>
               {filtered.length}{" "}
               {filtered.length === 1 ? "deuda pagada" : "deudas pagadas"} en{" "}

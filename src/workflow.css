@@ -2854,3 +2854,58 @@ button.role-metric:hover {
   gap: 10px;
   justify-content: center;
 }
+
+/* === Pestaña completa agrupada por mes (pagadas y no pagadas) === */
+.complete-status-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 9px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+}
+.month-groups-list {
+  display: grid;
+  gap: 16px;
+}
+.month-group-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #fff;
+}
+.month-group-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
+}
+.month-group-header h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text);
+}
+.month-group-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+}
+.month-group-totals .tone-green strong {
+  color: var(--green);
+}
+.month-group-totals .tone-amber strong {
+  color: var(--warning);
+}
+.muted-block {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 2px;
+}

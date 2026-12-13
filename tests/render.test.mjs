@@ -115,13 +115,18 @@ test("Rendered manager and assistant screens expose only administrative actions 
       "Propietario",
     ])
       assert.ok(!html.includes(label), label);
-    assert.equal((html.match(/role="tab"/g) || []).length, 3);
+    assert.equal((html.match(/role="tab"/g) || []).length, 4);
     assert.ok(!html.includes(">Todos<"));
     assert.deepEqual(
       [...html.matchAll(/<button[^>]*role="tab"[^>]*>([^<]+)/g)].map(
         (x) => x[1],
       ),
-      ["Deudas del mes", "Vencidos", "Reporte mensual (Pagadas)"],
+      [
+        "Deudas del mes",
+        "Vencidos",
+        "Reporte mensual (Pagadas)",
+        "Todas por mes",
+      ],
     );
     assert.ok(html.includes("Enviar reporte PDF"));
     assert.ok(html.includes("Resumen PDF"));
