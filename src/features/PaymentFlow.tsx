@@ -1,5 +1,11 @@
 import { useState, useEffect } from "react";
-import { CreditCard, Smartphone, CheckCircle2, Zap } from "lucide-react";
+import {
+  CreditCard,
+  Smartphone,
+  CheckCircle2,
+  Zap,
+  ExternalLink,
+} from "lucide-react";
 import {
   Field,
   FormError,
@@ -25,18 +31,29 @@ export function DirectProviderPayment({
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpStatus, setMpStatus] = useState<{
+    configured: boolean;
+    mode: string;
+  } | null>(null);
   const [error, setError] = useState("");
-  useModalLock(busy);
+  useModalLock(busy || mpBusy);
 
   useEffect(() => {
     let live = true;
-    void api<PaymentMethodConfig[]>("/payment-methods")
-      .then((list) => {
+    void Promise.all([
+      api<PaymentMethodConfig[]>("/payment-methods"),
+      api<{ configured: boolean; mode: string }>("/mercado-pago/status").catch(
+        () => null,
+      ),
+    ])
+      .then(([list, mp]) => {
         if (!live) return;
         const activeList = list.filter((m) => m.active);
         setMethods(activeList);
         const def = activeList.find((m) => m.is_default) || activeList[0];
         setSelectedId(def ? def.id : null);
+        setMpStatus(mp);
       })
       .catch((e) => {
         if (live) setError((e as Error).message);
@@ -48,6 +65,30 @@ export function DirectProviderPayment({
       live = false;
     };
   }, []);
+
+  async function handleMercadoPagoCheckout() {
+    setMpBusy(true);
+    setError("");
+    try {
+      const res = await send<{
+        ok: boolean;
+        init_point: string;
+        preference_id: string;
+      }>("/crear-pago", {
+        bill_id: bill.id,
+        title: `${bill.title} · ${bill.supplier}`,
+        quantity: 1,
+        unit_price: Number(((bill.remaining_cents || 0) / 100).toFixed(2)),
+      });
+      if (!res.init_point) {
+        throw new Error("Mercado Pago no devolvió el enlace de pago.");
+      }
+      window.location.href = res.init_point;
+    } catch (err) {
+      setError((err as Error).message);
+      setMpBusy(false);
+    }
+  }
 
   async function handleDirectPay(e: React.FormEvent) {
     e.preventDefault();
@@ -83,13 +124,45 @@ export function DirectProviderPayment({
         <h3>
           <Zap size={18} /> Pagar directo al proveedor desde el sistema
         </h3>
-        <span className="badge green">Proveedores</span>
+        <span className="badge green">Proveedores · PEN</span>
       </div>
-      <p className="muted">
-        Paga esta deuda de proveedor usando una billetera digital o tarjeta
-        previamente configurada por el administrador. Al confirmar se genera
-        automáticamente su comprobante PDF.
+
+      <div className="mp-checkout-box">
+        <div className="mp-checkout-copy">
+          <strong>
+            <CreditCard size={16} /> Pagar con tarjeta / billetera vía Mercado
+            Pago (Checkout Pro)
+          </strong>
+          <small>
+            Te redirige al checkout oficial de Mercado Pago en soles (PEN) para
+            ingresar tu tarjeta o billetera digital y debitar directamente a la
+            cuenta configurada.
+            {mpStatus
+              ? mpStatus.configured
+                ? ` · Conectado (${mpStatus.mode === "sandbox" ? "Modo prueba" : "Producción"})`
+                : " · Configura MP_ACCESS_TOKEN para activar"
+              : ""}
+          </small>
+        </div>
+        <button
+          type="button"
+          className="button mp-pay-button"
+          disabled={mpBusy || busy}
+          onClick={() => void handleMercadoPagoCheckout()}
+        >
+          <CreditCard size={17} />
+          {mpBusy
+            ? "Conectando con Mercado Pago…"
+            : `Pagar ${money(bill.remaining_cents)} con Mercado Pago`}
+          <ExternalLink size={15} />
+        </button>
+      </div>
+
+      <p className="muted mp-or-divider">
+        O paga con una billetera digital / tarjeta previamente configurada por el
+        administrador:
       </p>
+
       {loading ? (
         <p className="muted">Cargando medios configurados…</p>
       ) : !methods.length ? (
@@ -114,7 +187,7 @@ export function DirectProviderPayment({
                   value={m.id}
                   checked={selectedId === m.id}
                   onChange={() => setSelectedId(m.id)}
-                  disabled={busy}
+                  disabled={busy || mpBusy}
                 />
                 <span className="pm-icon">
                   {m.type === "wallet" ? (
@@ -142,8 +215,8 @@ export function DirectProviderPayment({
             <strong>{money(bill.remaining_cents)}</strong>
           </div>
           <FormError message={error} />
-          <Submit busy={busy} disabled={!selectedId}>
-            Pagar {money(bill.remaining_cents)} ahora
+          <Submit busy={busy} disabled={!selectedId || mpBusy}>
+            Pagar {money(bill.remaining_cents)} directo (billetera / tarjeta)
           </Submit>
         </form>
       )}

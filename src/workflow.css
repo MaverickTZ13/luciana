@@ -2745,3 +2745,112 @@ button.role-metric:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* === Mercado Pago Checkout Pro & vistas de confirmación === */
+.mp-checkout-box {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  margin: 12px 0;
+  border-radius: var(--radius);
+  border: 1px solid #b5dcf7;
+  background: #f0f8ff;
+}
+.mp-checkout-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #005b96;
+  font-size: 14px;
+}
+.mp-checkout-copy small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mp-pay-button {
+  background: #009ee3;
+  color: #fff;
+  border-color: #009ee3;
+  width: 100%;
+  justify-content: center;
+}
+.mp-pay-button:hover:not(:disabled) {
+  background: #0082bd;
+  border-color: #0082bd;
+}
+.mp-or-divider {
+  font-size: 12.5px;
+  margin: 14px 0 8px;
+}
+.mp-return-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--surface-raised);
+}
+.mp-return-card {
+  width: min(560px, 100%);
+  padding: 32px;
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  text-align: center;
+}
+.mp-return-card h1 {
+  margin: 0;
+  font-size: 24px;
+}
+.mp-return-icon {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mp-return-icon.exito {
+  background: var(--mint);
+  color: var(--green);
+}
+.mp-return-icon.fallo {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.mp-return-icon.pendiente {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.mp-return-details {
+  width: 100%;
+  margin: 0;
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  display: grid;
+  gap: 8px;
+  text-align: left;
+}
+.mp-return-details > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.mp-return-details dt {
+  color: var(--muted);
+}
+.mp-return-details dd {
+  margin: 0;
+  font-weight: 700;
+}
+.mp-return-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}

@@ -48,6 +48,12 @@ import {
   sendMonthlyReportEmail,
 } from "./email.mjs";
 import { dispatchDueTodayPush } from "./web-push.mjs";
+import {
+  createPaymentInput,
+  createCheckoutPreference,
+  fetchMercadoPagoPayment,
+  getMercadoPagoStatus,
+} from "./mercado-pago.mjs";
 
 import {
   cashInput,
@@ -206,6 +212,9 @@ export async function handleRequest(request, env, ctx = null) {
       }
       if (path === "/reports/email-status") {
         return json(getEmailProviderStatus(env));
+      }
+      if (path === "/mercado-pago/status") {
+        return json(getMercadoPagoStatus(env));
       }
       if (path === "/payment-methods") {
         return json(listPaymentMethods(state, user.role));
@@ -509,6 +518,188 @@ export async function handleRequest(request, env, ctx = null) {
           return entry;
         });
         return json({ ok: true, report: record }, 201);
+      } catch (err) {
+        await env.BUCKET.delete(key);
+        throw err;
+      }
+    }
+    if (method === "POST" && path === "/crear-pago") {
+      const parsed = createPaymentInput.parse(input);
+      let title = parsed.title;
+      let quantity = parsed.quantity;
+      let unit_price = parsed.unit_price;
+      let description = parsed.description;
+      if (parsed.bill_id) {
+        const { state } = await readState(env.DB);
+        const bill = findBill(state, parsed.bill_id);
+        const supplier = state.suppliers.find((s) => s.id === bill.supplier_id);
+        const rem = Math.max(0, (bill.amount_cents || 0) - bill.paid_cents);
+        assertPayable(bill, rem);
+        title = title || `${bill.title} · ${supplier?.name || "Proveedor"}`;
+        description =
+          description ||
+          `Pago de deuda ${bill.title} (${supplier?.name || "Proveedor"})`;
+        quantity = 1;
+        unit_price = rem / 100;
+      }
+      const result = await createCheckoutPreference(
+        env,
+        new URL(request.url).origin,
+        {
+          bill_id: parsed.bill_id,
+          title,
+          description,
+          quantity,
+          unit_price,
+        },
+      );
+      return json(result, 201);
+    }
+    if (method === "POST" && path === "/mercado-pago/confirmar") {
+      const req = z
+        .object({
+          payment_id: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+          bill_id: z.number().int().positive().optional(),
+        })
+        .parse(input);
+      if (!/^\d{5,30}$/.test(req.payment_id)) {
+        fail("ID de pago de Mercado Pago inválido.", 400);
+      }
+      const mpPayment = await fetchMercadoPagoPayment(env, req.payment_id);
+      if (mpPayment.status !== "approved") {
+        return json({
+          ok: false,
+          status: mpPayment.status || "pending",
+          status_detail: mpPayment.status_detail || "",
+          payment_id: req.payment_id,
+        });
+      }
+      const refMatch = String(mpPayment.external_reference || "").match(/^bill-(\d+)$/);
+      const billId = req.bill_id || (refMatch ? Number(refMatch[1]) : null);
+      if (!billId) {
+        return json({
+          ok: true,
+          status: "approved",
+          payment_id: req.payment_id,
+          already_recorded: false,
+          bill_id: null,
+        });
+      }
+      const operation = `MP-${req.payment_id}`;
+      const { state: previewState } = await readState(env.DB);
+      const existing = previewState.payments.find((p) => p.operation === operation);
+      if (existing) {
+        return json({
+          ok: true,
+          status: "approved",
+          already_recorded: true,
+          bill_id: existing.bill_id,
+          operation,
+          receipt_id: existing.receipt_id,
+          amount_cents: existing.amount_cents,
+        });
+      }
+      const previewBill = findBill(previewState, billId);
+      const previewSupplier = previewState.suppliers.find(
+        (s) => s.id === previewBill.supplier_id,
+      );
+      const rem = Math.max(0, (previewBill.amount_cents || 0) - previewBill.paid_cents);
+      const mpAmountCents = Math.round(Number(mpPayment.transaction_amount || 0) * 100);
+      const amount = Math.min(rem, mpAmountCents > 0 ? mpAmountCents : rem);
+      if (amount <= 0) {
+        return json({
+          ok: true,
+          status: "approved",
+          already_recorded: true,
+          bill_id: billId,
+          operation,
+        });
+      }
+      const methodLabel = `Mercado Pago (${mpPayment.payment_method_id || "Checkout Pro"})`;
+      const paymentDate = today();
+      const voucherBytes = await createDirectPaymentVoucher({
+        billTitle: previewBill.title,
+        supplier: previewSupplier?.name || "Proveedor",
+        category: previewBill.category || previewSupplier?.category || "Proveedores",
+        amountCents: amount,
+        methodLabel,
+        operation,
+        paymentDate,
+        actor,
+      });
+      const voucherName = `comprobante-mercadopago-${req.payment_id}.pdf`;
+      const key = `direct-vouchers/${randomUUID()}.pdf`;
+      await env.BUCKET.put(key, voucherBytes, {
+        httpMetadata: { contentType: "application/pdf" },
+      });
+      try {
+        const saved = await mutateState(env.DB, (s) => {
+          const dup = s.payments.find((p) => p.operation === operation);
+          if (dup) {
+            return {
+              ok: true,
+              status: "approved",
+              already_recorded: true,
+              bill_id: dup.bill_id,
+              operation,
+              receipt_id: dup.receipt_id,
+              amount_cents: dup.amount_cents,
+            };
+          }
+          const bill = findBill(s, billId);
+          const supplier = s.suppliers.find((x) => x.id === bill.supplier_id);
+          assertPayable(bill, amount);
+          const receipt_id = s.next.receipts++;
+          s.receipts.push({
+            id: receipt_id,
+            key,
+            name: voucherName,
+            mime: "application/pdf",
+          });
+          s.payments.push({
+            id: s.next.payments++,
+            bill_id: billId,
+            amount_cents: amount,
+            method: "Mercado Pago",
+            funding_source: "other_funds",
+            kind: "recorded",
+            direct_payment: true,
+            payment_method_label: methodLabel,
+            payment_date: paymentDate,
+            operation,
+            cash_holder_id: null,
+            receipt_id,
+            receipt_name: voucherName,
+            actor,
+            actor_id: user.id,
+            destination: {
+              supplier: supplier?.name || "Proveedor",
+              reference: bill.service_reference || supplier?.reference || "",
+            },
+            review_status: "verified",
+            review_revision: 0,
+            review_events: [],
+            created_at: new Date().toISOString(),
+          });
+          bill.paid_cents += amount;
+          addAudit(
+            s,
+            actor,
+            "Pago real con Mercado Pago",
+            `${bill.title} · S/ ${(amount / 100).toFixed(2)} · ${methodLabel} · ${operation}`,
+          );
+          return {
+            ok: true,
+            status: "approved",
+            already_recorded: false,
+            bill_id: billId,
+            operation,
+            receipt_id,
+            amount_cents: amount,
+            method_label: methodLabel,
+          };
+        });
+        return json(saved, 201);
       } catch (err) {
         await env.BUCKET.delete(key);
         throw err;

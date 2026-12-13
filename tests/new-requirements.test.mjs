@@ -222,3 +222,19 @@ test("Req 4: Admin-only 12-month annual report returns 12 chronological months w
   );
   sqlite.close();
 });
+
+test("Mercado Pago Checkout Pro endpoints validate input and require MP_ACCESS_TOKEN", async () => {
+  const { sqlite, manager } = await setup();
+  const st = await manager("/mercado-pago/status");
+  assert.equal(st.status, 200);
+  assert.equal(st.data.configured, false);
+
+  const res = await manager("/crear-pago", "POST", {
+    title: "Insumos de empaque",
+    quantity: 1,
+    unit_price: 450,
+  });
+  assert.equal(res.status, 503);
+  assert.ok(res.data.error.includes("MP_ACCESS_TOKEN"));
+  sqlite.close();
+});

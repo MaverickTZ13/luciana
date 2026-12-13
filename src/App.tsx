@@ -15,6 +15,10 @@ import { Cash } from "./features/Cash";
 import { Loans } from "./features/Loans";
 import { Reports } from "./features/Reports";
 import { Reviews } from "./features/Reviews";
+import {
+  PaymentReturn,
+  type PaymentReturnKind,
+} from "./features/PaymentReturn";
 
 import { Modal, FormError } from "./components/ui";
 import { BillDetail } from "./features/BillDetail";
@@ -62,6 +66,15 @@ export function App() {
     [loginNotice, setLoginNotice] = useState(""),
     [deviceNotifState, setDeviceNotifState] = useState<DeviceNotificationState>(
       () => getDeviceNotificationState(),
+    ),
+    [paymentReturn, setPaymentReturn] = useState<PaymentReturnKind | null>(
+      () => {
+        const p = window.location.pathname;
+        if (p === "/pago/exito") return "exito";
+        if (p === "/pago/fallo") return "fallo";
+        if (p === "/pago/pendiente") return "pendiente";
+        return null;
+      },
     );
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
@@ -231,6 +244,19 @@ export function App() {
       <div className="loading-screen">
         Luciana<span>Cargando tu espacio…</span>
       </div>
+    );
+  if (paymentReturn)
+    return (
+      <PaymentReturn
+        kind={paymentReturn}
+        user={user}
+        onDone={(billId) => {
+          window.history.replaceState({}, "", "/");
+          setPaymentReturn(null);
+          if (billId) setSelected(billId);
+          void refresh();
+        }}
+      />
     );
   if (!user)
     return (
