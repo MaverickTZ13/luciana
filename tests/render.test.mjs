@@ -107,6 +107,7 @@ test("Rendered manager and assistant screens expose only administrative actions 
       assert.ok(html.includes(label));
     assert.equal(html.includes("Gráfico y reportes"), role === "owner");
     assert.equal(html.includes("Validar vouchers"), role === "owner");
+    assert.equal(html.includes("Tarjetas y billeteras"), role === "owner");
     for (const label of [
       "Izipay",
       "Recargar saldo",

@@ -24,6 +24,7 @@ import { Modal, FormError } from "./components/ui";
 import { BillDetail } from "./features/BillDetail";
 import { BillForm, SupplierForm } from "./features/EntityForms";
 import { SettingsView } from "./features/SettingsView";
+import { PaymentMethodsSettings } from "./features/PaymentMethodsSettings";
 import { api, send, setCsrf, shortDate, ApiError } from "./lib/api";
 import {
   registerNotificationWorker,
@@ -317,6 +318,8 @@ export function App() {
       user.role === "owner"
         ? "Comprueba cada constancia y deja observaciones claras."
         : "Consulta el estado de tus constancias y atiende las observaciones.",
+    cards:
+      "Agrega y administra las tarjetas y billeteras digitales habilitadas para pagar directo a proveedores.",
     reports:
       "Entiende cómo se distribuyen los gastos y los abonos registrados.",
     team: "Accesos individuales con responsabilidades claras.",
@@ -524,6 +527,9 @@ export function App() {
           onSelect={setSelected}
           notify={notify}
         />
+      ) : null}
+      {page === "cards" && user.role === "owner" ? (
+        <PaymentMethodsSettings notify={notify} standalone />
       ) : null}
       {data && page === "reports" && user.role === "owner" ? (
         <Reports

@@ -8,12 +8,14 @@ import {
   Banknote,
   BarChart3,
   ShieldCheck,
+  CreditCard,
 } from "lucide-react";
 import { Brand } from "./ui";
 import type { User } from "../types";
 export const nav = [
   { id: "summary", label: "Deudas del mes", icon: House },
   { id: "reviews", label: "Validar vouchers", icon: ShieldCheck, ownerOnly: true },
+  { id: "cards", label: "Tarjetas y billeteras", icon: CreditCard, ownerOnly: true },
   { id: "loans", label: "Préstamos", icon: Landmark },
   { id: "cash", label: "Control de efectivo", icon: Banknote },
   { id: "reports", label: "Gráfico y reportes", icon: BarChart3, ownerOnly: true },

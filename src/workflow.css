@@ -2955,3 +2955,287 @@ button.role-metric:hover {
   display: grid;
   gap: 12px;
 }
+
+/* === Apartado dedicado del Gerente: Tarjetas y billeteras === */
+.pm-standalone-wrap {
+  display: grid;
+  gap: 18px;
+}
+.pm-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.pm-kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  display: grid;
+  gap: 4px;
+}
+.pm-kpi-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.pm-kpi-card strong {
+  font-size: 26px;
+  line-height: 1.2;
+  color: var(--text);
+}
+.pm-kpi-card strong.pm-kpi-default {
+  font-size: 18px;
+  color: var(--green);
+}
+.pm-kpi-card small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pm-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.95fr);
+  gap: 20px;
+  align-items: start;
+  margin: 16px 0 22px;
+}
+.pm-editor-layout .pm-form {
+  margin: 0;
+}
+.pm-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.pm-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.pm-mode-btn.active {
+  border-color: var(--green);
+  background: #e9f6f0;
+  color: var(--green);
+}
+.pm-security-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: #f4f8f6;
+  border: 1px solid #d5e7df;
+  color: #2f5447;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.pm-security-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.pm-preview-col {
+  display: grid;
+  gap: 10px;
+}
+.pm-visual-card {
+  border-radius: 16px;
+  padding: 20px 22px;
+  color: #fff;
+  min-height: 196px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  position: relative;
+  overflow: hidden;
+}
+.pm-visual-card::after {
+  content: "";
+  position: absolute;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  right: -55px;
+  top: -70px;
+  pointer-events: none;
+}
+.pm-visual-card.brand-visa,
+.pm-mini-badge.brand-visa {
+  background: linear-gradient(135deg, #132a5e 0%, #1d4ed8 55%, #0ea5e9 100%);
+}
+.pm-visual-card.brand-mastercard,
+.pm-mini-badge.brand-mastercard {
+  background: linear-gradient(135deg, #1f2937 0%, #991b1b 55%, #ea580c 100%);
+}
+.pm-visual-card.brand-amex,
+.pm-mini-badge.brand-amex {
+  background: linear-gradient(135deg, #0f4c5c 0%, #0d9488 60%, #14b8a6 100%);
+}
+.pm-visual-card.brand-yape,
+.pm-mini-badge.brand-yape {
+  background: linear-gradient(135deg, #4c1d95 0%, #742284 55%, #00bfa5 100%);
+}
+.pm-visual-card.brand-plin,
+.pm-mini-badge.brand-plin {
+  background: linear-gradient(135deg, #0369a1 0%, #0284c7 50%, #10b981 100%);
+}
+.pm-visual-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pm-visual-type {
+  font-size: 12px;
+  opacity: 0.9;
+  font-weight: 500;
+}
+.pm-visual-brand {
+  font-size: 17px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.pm-visual-chip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 8px;
+}
+.pm-chip {
+  width: 40px;
+  height: 28px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #fde68a 0%, #f59e0b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  display: inline-block;
+}
+.pm-wallet-glyph {
+  opacity: 0.92;
+}
+.pm-visual-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(4px);
+}
+.pm-visual-number {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+  margin: 6px 0 12px;
+}
+.pm-visual-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pm-visual-bottom small {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  opacity: 0.78;
+}
+.pm-visual-bottom strong {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.pm-visual-exp {
+  text-align: right;
+}
+.pm-preview-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pm-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.pm-list-header h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.pm-filter-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pm-filter-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pm-filter-btn.active {
+  border-color: var(--green);
+  background: #e9f6f0;
+  color: var(--green);
+}
+.pm-mini-badge {
+  width: 56px;
+  height: 40px;
+  border-radius: 9px;
+  color: #fff;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  flex-shrink: 0;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
+}
+.pm-mini-badge small {
+  margin: 0 !important;
+  color: #fff !important;
+  font-size: 9px !important;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  line-height: 1;
+}
+@media (max-width: 900px) {
+  .pm-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .pm-editor-layout {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 560px) {
+  .pm-mode-switch {
+    grid-template-columns: 1fr;
+  }
+}
