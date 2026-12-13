@@ -34,6 +34,7 @@ import { resetPresentation } from "./maintenance.mjs";
 import {
   listPaymentMethods,
   createPaymentMethod,
+  saveVaultPaymentMethod,
   updatePaymentMethod,
   deletePaymentMethod,
   ensurePaymentMethods,
@@ -56,6 +57,9 @@ import {
   directMercadoPagoInput,
   processDirectMercadoPagoPayment,
   translateMercadoPagoDetail,
+  saveVaultCardInput,
+  saveCardToMercadoPagoVault,
+  removeCardFromMercadoPagoVault,
 } from "./mercado-pago.mjs";
 
 import {
@@ -333,13 +337,28 @@ export async function handleRequest(request, env, ctx = null) {
         ),
       );
     }
+    if (path === "/mercado-pago/cards" && method === "POST") {
+      owner(session);
+      const data = saveVaultCardInput.parse(input);
+      const vaultCard = await saveCardToMercadoPagoVault(env, data);
+      const saved = await mutateState(env.DB, (state) =>
+        saveVaultPaymentMethod(state, vaultCard, user, addAudit),
+      );
+      return json(saved, 201);
+    }
     if (pmMatch && method === "DELETE") {
       owner(session);
-      return json(
-        await mutateState(env.DB, (state) =>
-          deletePaymentMethod(state, Number(pmMatch[1]), user, addAudit),
-        ),
+      const res = await mutateState(env.DB, (state) =>
+        deletePaymentMethod(state, Number(pmMatch[1]), user, addAudit),
       );
+      if (res.removed?.mp_customer_id && res.removed?.mp_card_id) {
+        await removeCardFromMercadoPagoVault(
+          env,
+          res.removed.mp_customer_id,
+          res.removed.mp_card_id,
+        );
+      }
+      return json({ ok: true });
     }
     if (path === "/push/subscribe" && method === "POST") {
       const sub = z

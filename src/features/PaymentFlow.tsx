@@ -1,4 +1,4 @@
-import { useState, useEffect, useId } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import {
   CreditCard,
   Smartphone,
@@ -6,6 +6,8 @@ import {
   Zap,
   ExternalLink,
   ShieldCheck,
+  Sparkles,
+  Lock,
 } from "lucide-react";
 import {
   Field,
@@ -15,7 +17,10 @@ import {
   useModalLock,
 } from "../components/ui";
 import { api, send, money, localToday } from "../lib/api";
-import { loadMercadoPagoSdk } from "../lib/mercadopago-sdk";
+import {
+  loadMercadoPagoSdk,
+  type MercadoPagoInstance,
+} from "../lib/mercadopago-sdk";
 import { receiptPayload } from "./Reviews";
 import { VoucherPreview } from "../components/VoucherPreview";
 import type { Bill, User, CashData, PaymentMethodConfig } from "../types";
@@ -31,14 +36,22 @@ export function DirectProviderPayment({
   onChanged: () => void;
   notify: (message: string) => void;
 }) {
-  const brickContainerId = `mp-card-brick-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const brickContainerId = `mp-card-brick-${uid}`;
+  const securityFieldId = `mp-saved-cvv-${uid}`;
+  const mpVaultRef = useRef<MercadoPagoInstance | null>(null);
   const [methods, setMethods] = useState<PaymentMethodConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedVaultCardId, setSelectedVaultCardId] = useState<number | null>(
+    null,
+  );
+  const [useNewCardBrick, setUseNewCardBrick] = useState(false);
+  const [cvvReady, setCvvReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mpBusy, setMpBusy] = useState(false);
   const [mpRefAmount, setMpRefAmount] = useState<number>(2);
-  const [payTab, setPayTab] = useState<InlinePayTab>("yape");
+  const [payTab, setPayTab] = useState<InlinePayTab>("card");
   const [yapePhone, setYapePhone] = useState(() => {
     try {
       return window.localStorage.getItem("luciana:yape-phone") || "";
@@ -84,6 +97,12 @@ export function DirectProviderPayment({
         setMethods(activeList);
         const def = activeList.find((m) => m.is_default) || activeList[0];
         setSelectedId(def ? def.id : null);
+        const vaulted = activeList.filter(
+          (m) => m.type === "card" && m.mp_vault && m.mp_card_id && m.mp_customer_id,
+        );
+        const defVault = vaulted.find((m) => m.is_default) || vaulted[0] || null;
+        setSelectedVaultCardId(defVault ? defVault.id : null);
+        setUseNewCardBrick(vaulted.length === 0);
         setMpStatus(mp);
       })
       .catch((e) => {
@@ -97,9 +116,81 @@ export function DirectProviderPayment({
     };
   }, []);
 
-  // Mount Mercado Pago Card Payment Brick directly inside the page when "card" tab is active
+  const vaultCards = methods.filter(
+    (m) => m.type === "card" && m.mp_vault && m.mp_card_id && m.mp_customer_id,
+  );
+  const selectedVaultCard =
+    vaultCards.find((m) => m.id === selectedVaultCardId) || vaultCards[0] || null;
+  const showingVaultCheckout = Boolean(
+    payTab === "card" &&
+      mpStatus?.inlineReady &&
+      selectedVaultCard &&
+      !useNewCardBrick,
+  );
+
+  // Mount compact Mercado Pago Secure CVV Field when paying with a saved vaulted card
   useEffect(() => {
-    if (payTab !== "card" || !mpStatus?.inlineReady || !mpStatus.publicKey) {
+    if (!showingVaultCheckout || !mpStatus?.publicKey || !selectedVaultCard) {
+      setCvvReady(false);
+      return;
+    }
+    let cancelled = false;
+    let field: { unmount?: () => void } | null = null;
+    setCvvReady(false);
+    setError("");
+
+    void loadMercadoPagoSdk()
+      .then((MercadoPago) => {
+        if (cancelled) return;
+        const container = document.getElementById(securityFieldId);
+        if (!container) return;
+        container.innerHTML = "";
+        const mp = new MercadoPago(mpStatus.publicKey!, { locale: "es-PE" });
+        mpVaultRef.current = mp;
+        const created = mp.fields.create("securityCode", {
+          placeholder:
+            selectedVaultCard.mp_security_code_length === 4
+              ? "CVV (4 dígitos)"
+              : "CVV (3 dígitos)",
+          style: {
+            fontSize: "15px",
+            height: "42px",
+          },
+        });
+        created.mount(securityFieldId);
+        field = created;
+        setCvvReady(true);
+      })
+      .catch((err) => {
+        if (!cancelled) setError((err as Error).message);
+      });
+
+    return () => {
+      cancelled = true;
+      try {
+        field?.unmount?.();
+      } catch {
+        // ignore unmount errors
+      }
+      mpVaultRef.current = null;
+    };
+  }, [
+    showingVaultCheckout,
+    mpStatus?.publicKey,
+    selectedVaultCard?.id,
+    selectedVaultCard?.mp_card_id,
+    selectedVaultCard?.mp_security_code_length,
+    securityFieldId,
+  ]);
+
+  // Mount Mercado Pago Card Payment Brick directly inside the page when entering a new card
+  useEffect(() => {
+    if (
+      payTab !== "card" ||
+      showingVaultCheckout ||
+      !mpStatus?.inlineReady ||
+      !mpStatus.publicKey
+    ) {
       return;
     }
     let cancelled = false;
@@ -193,12 +284,68 @@ export function DirectProviderPayment({
     };
   }, [
     payTab,
+    showingVaultCheckout,
     mpStatus?.inlineReady,
     mpStatus?.publicKey,
     mpRefAmount,
     brickContainerId,
     bill.id,
   ]);
+
+  async function handleVaultCardPay(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedVaultCard?.mp_card_id || !selectedVaultCard?.mp_customer_id) {
+      setError("Selecciona una tarjeta guardada en la bóveda de Mercado Pago.");
+      return;
+    }
+    if (!mpVaultRef.current) {
+      setError("El campo seguro de CVV aún se está cargando. Intenta nuevamente.");
+      return;
+    }
+    setMpBusy(true);
+    setError("");
+    try {
+      const tokenResult = await mpVaultRef.current.fields.createCardToken({
+        cardId: selectedVaultCard.mp_card_id,
+      });
+      if (!tokenResult?.id) {
+        throw new Error(
+          "Ingresa el código de seguridad (CVV) de tu tarjeta guardada.",
+        );
+      }
+      const res = await send<{
+        ok: boolean;
+        operation: string;
+        method_label: string;
+      }>("/mercado-pago/pagar-directo", {
+        bill_id: bill.id,
+        token: tokenResult.id,
+        payment_method_id: selectedVaultCard.mp_payment_method_id || undefined,
+        issuer_id: selectedVaultCard.mp_issuer_id || undefined,
+        installments: 1,
+        transaction_amount: mpRefAmount,
+        payer: {
+          type: "customer",
+          id: selectedVaultCard.mp_customer_id,
+          email:
+            selectedVaultCard.mp_payer_email ||
+            payerEmail.trim() ||
+            "pagos@luciana.pe",
+        },
+      });
+      onChanged();
+      notify(
+        `¡Pago real aprobado (${res.operation}) con ${selectedVaultCard.label}! Voucher PDF generado.`,
+      );
+    } catch (err) {
+      const msg =
+        (err as Error)?.message ||
+        "No se pudo procesar el pago con la tarjeta guardada. Verifica el CVV.";
+      setError(msg);
+    } finally {
+      setMpBusy(false);
+    }
+  }
 
   async function handleInlineYapePay(e: React.FormEvent) {
     e.preventDefault();
@@ -454,12 +601,150 @@ export function DirectProviderPayment({
                   : `Pagar S/ ${mpRefAmount.toFixed(2)} con Yape ahora`}
               </button>
             </form>
+          ) : showingVaultCheckout && selectedVaultCard ? (
+            <form onSubmit={handleVaultCardPay} className="vault-checkout-form">
+              <div className="vault-checkout-head">
+                <span className="badge green">
+                  <Sparkles size={13} /> Tarjeta guardada por el Gerente · Autocompletada
+                </span>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={mpBusy}
+                  onClick={() => {
+                    setUseNewCardBrick(true);
+                    setError("");
+                  }}
+                >
+                  + Pagar con otra tarjeta nueva
+                </button>
+              </div>
+
+              {vaultCards.length > 1 ? (
+                <div
+                  className="pm-selector-list"
+                  role="radiogroup"
+                  aria-label="Tarjetas guardadas en bóveda Mercado Pago"
+                >
+                  {vaultCards.map((c) => (
+                    <label
+                      key={c.id}
+                      className={`pm-selector-option ${selectedVaultCard.id === c.id ? "selected" : ""}`}
+                    >
+                      <input
+                        type="radio"
+                        name="vault_card_id"
+                        value={c.id}
+                        checked={selectedVaultCard.id === c.id}
+                        onChange={() => {
+                          setSelectedVaultCardId(c.id);
+                          setError("");
+                        }}
+                        disabled={mpBusy}
+                      />
+                      <span className="pm-icon">
+                        <CreditCard size={18} />
+                      </span>
+                      <span>
+                        <strong>
+                          {c.label}{" "}
+                          {c.is_default ? (
+                            <span className="badge green">Predeterminada</span>
+                          ) : null}
+                        </strong>
+                        <small>
+                          {c.provider} {c.card_type || ""} · •••• {c.last4} · Vence{" "}
+                          {c.expiry}
+                        </small>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="vault-autofill-summary">
+                <div className="vault-autofill-grid">
+                  <div>
+                    <small>TARJETA AUTOCOMPLETADA</small>
+                    <strong>
+                      {selectedVaultCard.provider} {selectedVaultCard.card_type || ""}{" "}
+                      · •••• •••• •••• {selectedVaultCard.last4}
+                    </strong>
+                  </div>
+                  <div>
+                    <small>VENCIMIENTO</small>
+                    <strong>{selectedVaultCard.expiry}</strong>
+                  </div>
+                  <div>
+                    <small>TITULAR</small>
+                    <strong>{selectedVaultCard.holder}</strong>
+                  </div>
+                  <div>
+                    <small>BANCO / CORREO</small>
+                    <strong>
+                      {selectedVaultCard.mp_issuer_name
+                        ? `${selectedVaultCard.mp_issuer_name} · `
+                        : ""}
+                      {selectedVaultCard.mp_payer_email || "pagos@luciana.pe"}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="vault-cvv-row">
+                <div className="vault-cvv-field-wrap">
+                  <label htmlFor={securityFieldId}>
+                    <Lock size={13} /> Código de seguridad (CVV) — único dato requerido
+                  </label>
+                  <div
+                    id={securityFieldId}
+                    className="mp-secure-cvv-box"
+                  />
+                  {!cvvReady ? (
+                    <small className="muted">Cargando campo seguro CVV…</small>
+                  ) : null}
+                </div>
+                <button
+                  type="submit"
+                  className="button mp-pay-button"
+                  disabled={mpBusy || !cvvReady}
+                >
+                  <CreditCard size={17} />
+                  {mpBusy
+                    ? "Procesando cobro real…"
+                    : `Pagar S/ ${mpRefAmount.toFixed(2)} ahora`}
+                </button>
+              </div>
+              <FormError message={error} />
+            </form>
           ) : (
             <div className="inline-card-brick-wrap">
-              <p className="muted">
-                Ingresa tu tarjeta de débito o crédito directamente aquí (compatible
-                con autocompletado de Chrome/Edge, sin salir de Luciana):
-              </p>
+              <div className="vault-checkout-head">
+                <p className="muted">
+                  Ingresa tu tarjeta de débito o crédito directamente aquí (sin salir
+                  de Luciana):
+                </p>
+                {vaultCards.length > 0 ? (
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={mpBusy}
+                    onClick={() => {
+                      setUseNewCardBrick(false);
+                      setError("");
+                    }}
+                  >
+                    ← Usar tarjeta guardada del Gerente
+                  </button>
+                ) : null}
+              </div>
+              {vaultCards.length === 0 ? (
+                <p className="pm-preview-caption">
+                  <Sparkles size={14} /> Tip: el Gerente puede vincular una tarjeta
+                  una sola vez en <strong>Tarjetas y billeteras</strong> para que
+                  salga autocompletada aquí automáticamente.
+                </p>
+              ) : null}
               {brickLoading ? (
                 <p className="muted">Cargando formulario seguro de tarjeta…</p>
               ) : null}

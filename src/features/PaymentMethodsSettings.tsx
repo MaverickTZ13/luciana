@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   CreditCard,
   Smartphone,
@@ -8,9 +8,11 @@ import {
   Power,
   ShieldCheck,
   Lock,
+  Sparkles,
 } from "lucide-react";
 import { Field, FormError, Submit } from "../components/ui";
 import { api, send } from "../lib/api";
+import { loadMercadoPagoSdk } from "../lib/mercadopago-sdk";
 import type { PaymentMethodConfig } from "../types";
 
 function detectCardBrand(digits: string): "Visa" | "Mastercard" | "Amex" | null {
@@ -45,6 +47,8 @@ function brandClass(provider: string): string {
   return "brand-visa";
 }
 
+type CardEntryMode = "mp_vault" | "manual";
+
 export function PaymentMethodsSettings({
   notify,
   standalone = false,
@@ -52,14 +56,24 @@ export function PaymentMethodsSettings({
   notify: (message: string) => void;
   standalone?: boolean;
 }) {
+  const vaultBrickId = `mp-vault-brick-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [methods, setMethods] = useState<PaymentMethodConfig[]>([]);
+  const [mpStatus, setMpStatus] = useState<{
+    configured: boolean;
+    publicKey?: string;
+    inlineReady?: boolean;
+    mode: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [brickLoading, setBrickLoading] = useState(false);
+  const [brickVersion, setBrickVersion] = useState(0);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(standalone);
   const [filter, setFilter] = useState<"all" | "card" | "wallet">("all");
 
   const [type, setType] = useState<"wallet" | "card">("card");
+  const [cardMode, setCardMode] = useState<CardEntryMode>("mp_vault");
   const [provider, setProvider] = useState("Visa");
   const [cardType, setCardType] = useState<"Débito" | "Crédito">("Débito");
   const [label, setLabel] = useState("");
@@ -67,15 +81,34 @@ export function PaymentMethodsSettings({
   const [phone, setPhone] = useState("");
   const [cardInput, setCardInput] = useState("");
   const [expiry, setExpiry] = useState("");
-  const [isDefault, setIsDefault] = useState(false);
+  const [isDefault, setIsDefault] = useState(true);
+
+  const labelRef = useRef(label);
+  labelRef.current = label;
+  const isDefaultRef = useRef(isDefault);
+  isDefaultRef.current = isDefault;
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
 
   const cardDigits = cardInput.replace(/\D/g, "");
   const last4 = cardDigits.slice(-4);
 
   const load = async () => {
     try {
-      const list = await api<PaymentMethodConfig[]>("/payment-methods");
+      const [list, mp] = await Promise.all([
+        api<PaymentMethodConfig[]>("/payment-methods"),
+        api<{
+          configured: boolean;
+          publicKey?: string;
+          inlineReady?: boolean;
+          mode: string;
+        }>("/mercado-pago/status").catch(() => null),
+      ]);
       setMethods(list);
+      setMpStatus(mp);
+      if (mp && !mp.inlineReady) {
+        setCardMode("manual");
+      }
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -87,6 +120,122 @@ export function PaymentMethodsSettings({
   useEffect(() => {
     void load();
   }, []);
+
+  // Mount Mercado Pago Card Payment Brick for vaulting a real card (S/ 0.00 charge)
+  useEffect(() => {
+    if (
+      !showForm ||
+      type !== "card" ||
+      cardMode !== "mp_vault" ||
+      !mpStatus?.inlineReady ||
+      !mpStatus.publicKey
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let controller: { unmount?: () => void } | null = null;
+    setBrickLoading(true);
+    setError("");
+
+    void loadMercadoPagoSdk()
+      .then(async (MercadoPago) => {
+        if (cancelled) return;
+        const container = document.getElementById(vaultBrickId);
+        if (!container) return;
+        container.innerHTML = "";
+        const mp = new MercadoPago(mpStatus.publicKey!, { locale: "es-PE" });
+        const bricks = mp.bricks();
+        controller = await bricks.create("cardPayment", vaultBrickId, {
+          initialization: {
+            amount: 2,
+            payer: {
+              email: "pagos@luciana.pe",
+            },
+          },
+          customization: {
+            visual: {
+              hideFormTitle: true,
+              style: {
+                theme: "default",
+              },
+              texts: {
+                formSubmit: "Guardar tarjeta en Luciana (S/ 0.00 · Sin cobro)",
+              },
+            },
+            paymentMethods: {
+              maxInstallments: 1,
+            },
+          },
+          callbacks: {
+            onReady: () => {
+              if (!cancelled) setBrickLoading(false);
+            },
+            onSubmit: async (cardFormData: Record<string, unknown>) => {
+              setError("");
+              setBusy(true);
+              try {
+                const payer = (cardFormData.payer || {}) as {
+                  email?: string;
+                  identification?: { type?: string; number?: string };
+                };
+                const saved = await send<PaymentMethodConfig>(
+                  "/mercado-pago/cards",
+                  {
+                    token: cardFormData.token,
+                    email: payer.email || "pagos@luciana.pe",
+                    label: labelRef.current.trim(),
+                    is_default: isDefaultRef.current,
+                    payment_method_id: cardFormData.payment_method_id,
+                    issuer_id: cardFormData.issuer_id,
+                    identification: payer.identification,
+                  },
+                );
+                setLabel("");
+                await load();
+                setBrickVersion((v) => v + 1);
+                notifyRef.current(
+                  `¡Tarjeta ${saved.label} vinculada en la bóveda! Ahora saldrá autocompletada al pagar proveedores.`,
+                );
+              } catch (err) {
+                setError((err as Error).message);
+                throw err;
+              } finally {
+                setBusy(false);
+              }
+            },
+            onError: (err: { message?: string }) => {
+              if (!cancelled) {
+                setBrickLoading(false);
+                if (err?.message) setError(`Mercado Pago: ${err.message}`);
+              }
+            },
+          },
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setBrickLoading(false);
+          setError((err as Error).message);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      try {
+        controller?.unmount?.();
+      } catch {
+        // ignore unmount errors
+      }
+    };
+  }, [
+    showForm,
+    type,
+    cardMode,
+    mpStatus?.inlineReady,
+    mpStatus?.publicKey,
+    vaultBrickId,
+    brickVersion,
+  ]);
 
   function switchType(next: "wallet" | "card") {
     setType(next);
@@ -107,7 +256,9 @@ export function PaymentMethodsSettings({
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     if (type === "card" && last4.length !== 4) {
-      setError("Ingresa los últimos 4 dígitos (o el número completo) de la tarjeta.");
+      setError(
+        "Ingresa los últimos 4 dígitos (o el número completo) de la tarjeta.",
+      );
       return;
     }
     setBusy(true);
@@ -200,6 +351,7 @@ export function PaymentMethodsSettings({
   }
 
   const activeCards = methods.filter((m) => m.type === "card" && m.active);
+  const vaultedCards = activeCards.filter((m) => m.mp_vault && m.mp_card_id);
   const activeWallets = methods.filter((m) => m.type === "wallet" && m.active);
   const defaultMethod = methods.find((m) => m.is_default && m.active);
   const visibleMethods =
@@ -210,9 +362,11 @@ export function PaymentMethodsSettings({
       {standalone ? (
         <section className="pm-kpi-grid" aria-label="Resumen de medios de pago">
           <div className="pm-kpi-card">
-            <span className="pm-kpi-label">Tarjetas activas</span>
-            <strong>{activeCards.length}</strong>
-            <small>Débito y crédito habilitadas</small>
+            <span className="pm-kpi-label">Tarjetas en bóveda MP</span>
+            <strong>{vaultedCards.length}</strong>
+            <small>
+              Listas para autocompletarse al pagar ({activeCards.length} total)
+            </small>
           </div>
           <div className="pm-kpi-card">
             <span className="pm-kpi-label">Billeteras activas</span>
@@ -241,13 +395,13 @@ export function PaymentMethodsSettings({
             <h2>
               <CreditCard size={20} />{" "}
               {standalone
-                ? "Registrar nueva tarjeta o billetera"
+                ? "Vincular tarjeta o billetera para pagos"
                 : "Billeteras digitales y tarjetas (Proveedores)"}
             </h2>
             <p className="muted">
               Solo el <strong>Gerente</strong> puede agregar, activar o eliminar
-              las tarjetas y billeteras digitales (Yape / Plin) usadas para pagar
-              deudas de <strong>Proveedores</strong> directo desde el sistema.
+              las tarjetas y billeteras digitales usadas para pagar deudas de{" "}
+              <strong>Proveedores</strong> directo desde el sistema.
             </p>
           </div>
           <button
@@ -264,8 +418,12 @@ export function PaymentMethodsSettings({
 
         {showForm ? (
           <div className="pm-editor-layout">
-            <form onSubmit={handleCreate} className="pm-form">
-              <div className="pm-mode-switch" role="tablist" aria-label="Tipo de medio">
+            <div className="pm-form">
+              <div
+                className="pm-mode-switch"
+                role="tablist"
+                aria-label="Tipo de medio"
+              >
                 <button
                   type="button"
                   role="tab"
@@ -290,151 +448,247 @@ export function PaymentMethodsSettings({
                 </button>
               </div>
 
-              <div className="form-grid">
-                <Field label={type === "wallet" ? "Billetera" : "Marca de tarjeta"}>
-                  <select
-                    value={provider}
-                    disabled={busy}
-                    onChange={(e) => setProvider(e.target.value)}
+              {type === "card" && mpStatus?.inlineReady ? (
+                <div className="pm-submode-row" role="tablist" aria-label="Modo de tarjeta">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cardMode === "mp_vault"}
+                    className={`pm-filter-btn ${cardMode === "mp_vault" ? "active" : ""}`}
+                    onClick={() => {
+                      setCardMode("mp_vault");
+                      setError("");
+                    }}
                   >
-                    {type === "wallet" ? (
-                      <>
-                        <option value="Yape">Yape</option>
-                        <option value="Plin">Plin</option>
-                      </>
-                    ) : (
-                      <>
-                        <option value="Visa">Visa</option>
-                        <option value="Mastercard">Mastercard</option>
-                        <option value="Amex">Amex</option>
-                      </>
-                    )}
-                  </select>
-                </Field>
-                {type === "card" ? (
-                  <Field label="Tipo de tarjeta">
-                    <select
-                      value={cardType}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setCardType(e.target.value as "Débito" | "Crédito")
-                      }
-                    >
-                      <option value="Débito">Débito</option>
-                      <option value="Crédito">Crédito</option>
-                    </select>
-                  </Field>
-                ) : (
-                  <Field
-                    label="Número de celular (9 dígitos)"
-                    hint="Se guarda enmascarado (ej. 987 *** 321)."
+                    <Sparkles size={13} /> Bóveda Mercado Pago (se autocompleta al pagar)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cardMode === "manual"}
+                    className={`pm-filter-btn ${cardMode === "manual" ? "active" : ""}`}
+                    onClick={() => {
+                      setCardMode("manual");
+                      setError("");
+                    }}
                   >
-                    <input
-                      value={phone}
-                      onChange={(e) =>
-                        setPhone(e.target.value.replace(/\D/g, "").slice(0, 9))
-                      }
-                      placeholder="987654321"
-                      pattern="9[0-9]{8}"
-                      maxLength={9}
-                      inputMode="numeric"
-                      required
-                      disabled={busy}
-                    />
-                  </Field>
-                )}
-              </div>
-
-              <div className="form-grid">
-                <Field label="Alias o nombre de la cuenta">
-                  <input
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
-                    placeholder={
-                      type === "wallet"
-                        ? "Ej. Yape Gerencia"
-                        : "Ej. BCP Visa Débito Empresa"
-                    }
-                    minLength={2}
-                    maxLength={80}
-                    required
-                    disabled={busy}
-                  />
-                </Field>
-                <Field label="Titular">
-                  <input
-                    value={holder}
-                    onChange={(e) => setHolder(e.target.value)}
-                    placeholder="Nombre del titular o empresa"
-                    minLength={2}
-                    maxLength={100}
-                    required
-                    disabled={busy}
-                  />
-                </Field>
-              </div>
-
-              {type === "card" ? (
-                <div className="form-grid">
-                  <Field
-                    label="Número de tarjeta o últimos 4 dígitos"
-                    hint="Puedes ingresar los 16 dígitos o solo los últimos 4; solo se almacenan los últimos 4."
-                  >
-                    <input
-                      value={cardInput}
-                      onChange={(e) => handleCardNumberChange(e.target.value)}
-                      placeholder="•••• •••• •••• 4582"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      required
-                      disabled={busy}
-                    />
-                  </Field>
-                  <Field label="Vencimiento (MM/AA)">
-                    <input
-                      value={expiry}
-                      onChange={(e) => setExpiry(formatExpiryInput(e.target.value))}
-                      placeholder="09/29"
-                      pattern="(0[1-9]|1[0-2])/[0-9]{2}"
-                      maxLength={5}
-                      inputMode="numeric"
-                      required
-                      disabled={busy}
-                    />
-                  </Field>
+                    Registro manual rápido (solo últimos 4 dígitos)
+                  </button>
                 </div>
               ) : null}
 
-              <div className="pm-security-note">
-                <Lock size={14} />
-                <span>
-                  {type === "card"
-                    ? "Por seguridad PCI-DSS, Luciana nunca guarda el número completo ni el CVV de tu tarjeta: solo registra los últimos 4 dígitos y la fecha de vencimiento."
-                    : "El número de billetera se guarda enmascarado para identificar el origen de cada pago a proveedores."}
-                </span>
-              </div>
+              {type === "card" && cardMode === "mp_vault" && mpStatus?.inlineReady ? (
+                <div className="pm-vault-box">
+                  <div className="pm-vault-intro">
+                    <Sparkles size={16} />
+                    <div>
+                      <strong>
+                        Guarda tu tarjeta real 1 sola vez — sin ningún cobro (S/ 0.00)
+                      </strong>
+                      <p className="muted">
+                        Mercado Pago la guarda en su bóveda PCI. Cuando pagues una
+                        deuda de <strong>Proveedores</strong>, aparecerá{" "}
+                        <strong>autocompletada dentro de Luciana</strong> (número,
+                        fecha, titular, DNI y correo ya llenos) y solo pedirán los{" "}
+                        <strong>3 dígitos del CVV</strong>. Usa un correo distinto
+                        al de la cuenta vendedora.
+                      </p>
+                    </div>
+                  </div>
 
-              <label className="checkbox-line">
-                <input
-                  type="checkbox"
-                  checked={isDefault}
-                  onChange={(e) => setIsDefault(e.target.checked)}
-                  disabled={busy}
-                />
-                Establecer como medio predeterminado para pagos a proveedores
-              </label>
+                  <div className="form-grid">
+                    <Field
+                      label="Alias de la tarjeta (opcional)"
+                      hint="Si lo dejas vacío, Luciana pondrá el banco y los últimos 4 dígitos."
+                    >
+                      <input
+                        value={label}
+                        onChange={(e) => setLabel(e.target.value)}
+                        placeholder="Ej. BCP Visa Débito Gerencia"
+                        maxLength={80}
+                        disabled={busy}
+                      />
+                    </Field>
+                    <div className="pm-vault-default-wrap">
+                      <label className="checkbox-line">
+                        <input
+                          type="checkbox"
+                          checked={isDefault}
+                          onChange={(e) => setIsDefault(e.target.checked)}
+                          disabled={busy}
+                        />
+                        Marcar como tarjeta predeterminada
+                      </label>
+                    </div>
+                  </div>
 
-              <Submit busy={busy}>
-                {type === "card" ? "Guardar tarjeta" : "Guardar billetera"}
-              </Submit>
-            </form>
+                  {brickLoading ? (
+                    <p className="muted">
+                      Cargando formulario seguro de bóveda Mercado Pago…
+                    </p>
+                  ) : null}
+                  <div
+                    id={vaultBrickId}
+                    className="mp-brick-container"
+                  />
+                </div>
+              ) : (
+                <form onSubmit={handleCreate}>
+                  <div className="form-grid">
+                    <Field
+                      label={type === "wallet" ? "Billetera" : "Marca de tarjeta"}
+                    >
+                      <select
+                        value={provider}
+                        disabled={busy}
+                        onChange={(e) => setProvider(e.target.value)}
+                      >
+                        {type === "wallet" ? (
+                          <>
+                            <option value="Yape">Yape</option>
+                            <option value="Plin">Plin</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="Visa">Visa</option>
+                            <option value="Mastercard">Mastercard</option>
+                            <option value="Amex">Amex</option>
+                          </>
+                        )}
+                      </select>
+                    </Field>
+                    {type === "card" ? (
+                      <Field label="Tipo de tarjeta">
+                        <select
+                          value={cardType}
+                          disabled={busy}
+                          onChange={(e) =>
+                            setCardType(e.target.value as "Débito" | "Crédito")
+                          }
+                        >
+                          <option value="Débito">Débito</option>
+                          <option value="Crédito">Crédito</option>
+                        </select>
+                      </Field>
+                    ) : (
+                      <Field
+                        label="Número de celular (9 dígitos)"
+                        hint="Se guarda enmascarado (ej. 987 *** 321)."
+                      >
+                        <input
+                          value={phone}
+                          onChange={(e) =>
+                            setPhone(
+                              e.target.value.replace(/\D/g, "").slice(0, 9),
+                            )
+                          }
+                          placeholder="987654321"
+                          pattern="9[0-9]{8}"
+                          maxLength={9}
+                          inputMode="numeric"
+                          required
+                          disabled={busy}
+                        />
+                      </Field>
+                    )}
+                  </div>
+
+                  <div className="form-grid">
+                    <Field label="Alias o nombre de la cuenta">
+                      <input
+                        value={label}
+                        onChange={(e) => setLabel(e.target.value)}
+                        placeholder={
+                          type === "wallet"
+                            ? "Ej. Yape Gerencia"
+                            : "Ej. BCP Visa Débito Empresa"
+                        }
+                        minLength={2}
+                        maxLength={80}
+                        required
+                        disabled={busy}
+                      />
+                    </Field>
+                    <Field label="Titular">
+                      <input
+                        value={holder}
+                        onChange={(e) => setHolder(e.target.value)}
+                        placeholder="Nombre del titular o empresa"
+                        minLength={2}
+                        maxLength={100}
+                        required
+                        disabled={busy}
+                      />
+                    </Field>
+                  </div>
+
+                  {type === "card" ? (
+                    <div className="form-grid">
+                      <Field
+                        label="Número de tarjeta o últimos 4 dígitos"
+                        hint="Puedes ingresar los 16 dígitos o solo los últimos 4; solo se almacenan los últimos 4."
+                      >
+                        <input
+                          value={cardInput}
+                          onChange={(e) => handleCardNumberChange(e.target.value)}
+                          placeholder="•••• •••• •••• 4582"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          required
+                          disabled={busy}
+                        />
+                      </Field>
+                      <Field label="Vencimiento (MM/AA)">
+                        <input
+                          value={expiry}
+                          onChange={(e) =>
+                            setExpiry(formatExpiryInput(e.target.value))
+                          }
+                          placeholder="09/29"
+                          pattern="(0[1-9]|1[0-2])/[0-9]{2}"
+                          maxLength={5}
+                          inputMode="numeric"
+                          required
+                          disabled={busy}
+                        />
+                      </Field>
+                    </div>
+                  ) : null}
+
+                  <div className="pm-security-note">
+                    <Lock size={14} />
+                    <span>
+                      {type === "card"
+                        ? "Este registro manual sirve para pagos internos sin pasarela. Si quieres que se autocomplete para cobrar de verdad con Mercado Pago, usa la pestaña 'Bóveda Mercado Pago'."
+                        : "El número de billetera se guarda enmascarado para identificar el origen de cada pago a proveedores."}
+                    </span>
+                  </div>
+
+                  <label className="checkbox-line">
+                    <input
+                      type="checkbox"
+                      checked={isDefault}
+                      onChange={(e) => setIsDefault(e.target.checked)}
+                      disabled={busy}
+                    />
+                    Establecer como medio predeterminado para pagos a proveedores
+                  </label>
+
+                  <Submit busy={busy}>
+                    {type === "card" ? "Guardar tarjeta" : "Guardar billetera"}
+                  </Submit>
+                </form>
+              )}
+            </div>
 
             <div className="pm-preview-col" aria-label="Vista previa del medio">
               <div className={`pm-visual-card ${brandClass(provider)}`}>
                 <div className="pm-visual-top">
                   <span className="pm-visual-type">
                     {type === "card"
-                      ? `Tarjeta de ${cardType}`
+                      ? cardMode === "mp_vault" && mpStatus?.inlineReady
+                        ? "Bóveda Mercado Pago · Autocompletada"
+                        : `Tarjeta de ${cardType}`
                       : "Billetera digital"}
                   </span>
                   <strong className="pm-visual-brand">{provider}</strong>
@@ -457,7 +711,9 @@ export function PaymentMethodsSettings({
                 <div className="pm-visual-bottom">
                   <div>
                     <small>TITULAR</small>
-                    <strong>{holder.trim() || "TITULAR DE EMPRESA"}</strong>
+                    <strong>
+                      {holder.trim() || label.trim() || "TITULAR DE EMPRESA"}
+                    </strong>
                   </div>
                   {type === "card" ? (
                     <div className="pm-visual-exp">
@@ -473,22 +729,29 @@ export function PaymentMethodsSettings({
                 </div>
               </div>
               <p className="pm-preview-caption">
-                <ShieldCheck size={14} /> Vista previa de cómo aparecerá al
-                pagar deudas de <strong>Proveedores</strong>.
+                <ShieldCheck size={14} />{" "}
+                {type === "card" && cardMode === "mp_vault" && mpStatus?.inlineReady
+                  ? "Al guardarla aquí, saldrá pre-seleccionada y autocompletada dentro de Luciana al pagar proveedores."
+                  : "Vista previa de cómo aparecerá al pagar deudas de Proveedores."}
               </p>
             </div>
           </div>
         ) : null}
 
         <div className="pm-list-header">
-          <h3>
-            Medios registrados ({methods.length})
-          </h3>
-          <div className="pm-filter-row" role="tablist" aria-label="Filtrar medios">
+          <h3>Medios registrados ({methods.length})</h3>
+          <div
+            className="pm-filter-row"
+            role="tablist"
+            aria-label="Filtrar medios"
+          >
             {(
               [
                 ["all", `Todos (${methods.length})`],
-                ["card", `Tarjetas (${methods.filter((m) => m.type === "card").length})`],
+                [
+                  "card",
+                  `Tarjetas (${methods.filter((m) => m.type === "card").length})`,
+                ],
                 [
                   "wallet",
                   `Billeteras (${methods.filter((m) => m.type === "wallet").length})`,
@@ -535,6 +798,11 @@ export function PaymentMethodsSettings({
                           ? `${m.provider} ${m.card_type || ""}`.trim()
                           : m.provider}
                       </span>
+                      {m.mp_vault && m.mp_card_id ? (
+                        <span className="badge green">
+                          Bóveda MP · Autocompletada
+                        </span>
+                      ) : null}
                       {m.is_default ? (
                         <span className="badge green">Predeterminado</span>
                       ) : null}
@@ -545,8 +813,9 @@ export function PaymentMethodsSettings({
                     <small>
                       {m.type === "wallet"
                         ? `Billetera digital · Celular ${m.phone_masked}`
-                        : `•••• •••• •••• ${m.last4} · Vence ${m.expiry}`}{" "}
+                        : `•••• •••• •••• ${m.last4} · Vence ${m.expiry}${m.mp_issuer_name ? ` · ${m.mp_issuer_name}` : ""}`}{" "}
                       · Titular: {m.holder}
+                      {m.mp_payer_email ? ` · ${m.mp_payer_email}` : ""}
                     </small>
                   </div>
                 </div>
@@ -587,7 +856,7 @@ export function PaymentMethodsSettings({
         ) : (
           <p className="muted">
             {filter === "card"
-              ? "Todavía no hay tarjetas registradas. Usa el formulario superior para agregar una."
+              ? "Todavía no hay tarjetas registradas. Usa el formulario superior para vincular una."
               : filter === "wallet"
                 ? "Todavía no hay billeteras digitales registradas."
                 : "No hay billeteras ni tarjetas configuradas todavía. Agrega una para habilitar pagos directos a proveedores."}

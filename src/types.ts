@@ -148,6 +148,16 @@ export type PaymentMethodConfig = {
   is_default: boolean;
   created_by: string;
   created_at: string;
+  mp_vault?: boolean;
+  mp_customer_id?: string;
+  mp_card_id?: string;
+  mp_payment_method_id?: string;
+  mp_issuer_id?: string;
+  mp_issuer_name?: string;
+  mp_payer_email?: string;
+  mp_doc_type?: string;
+  mp_doc_number?: string;
+  mp_security_code_length?: number;
 };
 
 export type EmailReportRecord = {

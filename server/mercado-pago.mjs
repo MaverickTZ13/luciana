@@ -1,4 +1,4 @@
-import { MercadoPagoConfig, Preference, Payment } from "mercadopago";
+import { MercadoPagoConfig, Preference, Payment, Customer } from "mercadopago";
 import { z } from "zod";
 
 const fail = (message, status = 400) => {
@@ -39,14 +39,32 @@ export function getMercadoPagoStatus(env) {
   };
 }
 
+export const saveVaultCardInput = z.object({
+  token: z.string().trim().min(6).max(200),
+  email: z.string().trim().email().max(150),
+  label: z.string().trim().max(80).optional(),
+  is_default: z.boolean().optional().default(true),
+  payment_method_id: z.string().trim().max(40).optional(),
+  issuer_id: z.union([z.string(), z.number()]).optional().nullable(),
+  cardholder_name: z.string().trim().max(100).optional(),
+  identification: z
+    .object({
+      type: z.string().trim().max(20).optional(),
+      number: z.string().trim().max(30).optional(),
+    })
+    .optional(),
+});
+
 export const directMercadoPagoInput = z.object({
   bill_id: z.number().int().positive(),
   token: z.string().trim().min(6).max(200),
-  payment_method_id: z.string().trim().min(2).max(40),
+  payment_method_id: z.string().trim().min(2).max(40).optional(),
   issuer_id: z.union([z.string(), z.number()]).optional().nullable(),
   installments: z.coerce.number().int().min(1).max(12).default(1),
   transaction_amount: z.coerce.number().min(1).max(50000),
   payer: z.object({
+    type: z.enum(["customer", "guest"]).optional(),
+    id: z.string().trim().min(3).max(120).optional(),
     email: z.string().trim().email().max(150),
     identification: z
       .object({
@@ -92,14 +110,20 @@ export async function processDirectMercadoPagoPayment(env, data, { description, 
     token: data.token,
     description,
     installments: data.payment_method_id === "yape" ? 1 : data.installments || 1,
-    payment_method_id: data.payment_method_id,
+    ...(data.payment_method_id ? { payment_method_id: data.payment_method_id } : {}),
     ...(data.issuer_id ? { issuer_id: Number(data.issuer_id) || data.issuer_id } : {}),
-    payer: {
-      email: data.payer.email,
-      ...(data.payer.identification?.type && data.payer.identification?.number
-        ? { identification: data.payer.identification }
-        : {}),
-    },
+    payer: data.payer.id
+      ? {
+          type: "customer",
+          id: data.payer.id,
+          email: data.payer.email,
+        }
+      : {
+          email: data.payer.email,
+          ...(data.payer.identification?.type && data.payer.identification?.number
+            ? { identification: data.payer.identification }
+            : {}),
+        },
     external_reference,
   };
   try {
@@ -193,5 +217,144 @@ export async function fetchMercadoPagoPayment(env, paymentId) {
   } catch (err) {
     const detail = err?.message || "No se pudo consultar el pago en Mercado Pago.";
     fail(`Mercado Pago: ${detail}`, 502);
+  }
+}
+
+function normalizeMpProvider(paymentMethodId, paymentMethodName) {
+  const raw = `${paymentMethodId || ""} ${paymentMethodName || ""}`.toLowerCase();
+  if (raw.includes("master")) return "Mastercard";
+  if (raw.includes("amex")) return "Amex";
+  return "Visa";
+}
+
+export async function saveCardToMercadoPagoVault(env, data) {
+  const token = String(env.MP_ACCESS_TOKEN || "").trim();
+  if (!token) {
+    fail("Falta configurar MP_ACCESS_TOKEN en el servidor.", 503);
+  }
+  const client = new MercadoPagoConfig({ accessToken: token });
+  const customers = new Customer(client);
+
+  let customerId = "";
+  try {
+    const searchRes = await customers.search({
+      options: { email: data.email },
+    });
+    const existing = searchRes?.results?.[0];
+    if (existing?.id) {
+      customerId = String(existing.id);
+    } else {
+      const created = await customers.create({
+        body: {
+          email: data.email,
+          first_name: (data.cardholder_name || "Titular").slice(0, 60),
+          ...(data.identification?.type && data.identification?.number
+            ? {
+                identification: {
+                  type: data.identification.type,
+                  number: data.identification.number,
+                },
+              }
+            : {}),
+        },
+      });
+      customerId = String(created.id || "");
+    }
+  } catch (err) {
+    const detail =
+      err?.cause?.[0]?.description ||
+      err?.message ||
+      "No se pudo crear o buscar el cliente en Mercado Pago.";
+    fail(`Mercado Pago: ${detail}`, 502);
+  }
+
+  if (!customerId) {
+    fail("Mercado Pago no devolvió un ID de cliente válido.", 502);
+  }
+
+  let card;
+  try {
+    card = await customers.createCard({
+      customerId,
+      body: { token: data.token },
+    });
+  } catch (err) {
+    const detail =
+      err?.cause?.[0]?.description ||
+      err?.message ||
+      "No se pudo guardar la tarjeta en la bóveda de Mercado Pago.";
+    fail(`Mercado Pago: ${detail}`, 502);
+  }
+
+  if (!card?.id) {
+    fail("Mercado Pago no devolvió un identificador de tarjeta guardada.", 502);
+  }
+
+  const provider = normalizeMpProvider(
+    card.payment_method?.id || data.payment_method_id,
+    card.payment_method?.name,
+  );
+  const cardType =
+    card.payment_method?.payment_type_id === "debit_card" ||
+    String(card.payment_method?.id || data.payment_method_id || "").startsWith("deb")
+      ? "Débito"
+      : "Crédito";
+  const expMonth = String(card.expiration_month || 12).padStart(2, "0");
+  const expYear = String(card.expiration_year || 2029).slice(-2);
+  const last4 = String(card.last_four_digits || "0000").slice(-4);
+  const issuerName = String(card.issuer?.name || "").trim();
+  const holder =
+    String(card.cardholder?.name || data.cardholder_name || "Titular").trim() ||
+    "Titular";
+  const autoLabel =
+    (data.label || "").trim() ||
+    `${issuerName ? `${issuerName} ` : ""}${provider} ${cardType} •••• ${last4}`.trim();
+
+  return {
+    type: "card",
+    provider,
+    card_type: cardType,
+    label: autoLabel.slice(0, 80),
+    holder: holder.slice(0, 100),
+    last4,
+    expiry: `${expMonth}/${expYear}`,
+    is_default: Boolean(data.is_default),
+    mp_vault: true,
+    mp_customer_id: String(card.customer_id || customerId),
+    mp_card_id: String(card.id),
+    mp_payment_method_id: String(
+      card.payment_method?.id || data.payment_method_id || "visa",
+    ),
+    mp_issuer_id: card.issuer?.id
+      ? String(card.issuer.id)
+      : data.issuer_id
+        ? String(data.issuer_id)
+        : "",
+    mp_issuer_name: issuerName,
+    mp_payer_email: data.email,
+    mp_doc_type: String(
+      card.cardholder?.identification?.type || data.identification?.type || "",
+    ),
+    mp_doc_number: String(
+      card.cardholder?.identification?.number ||
+        data.identification?.number ||
+        "",
+    ),
+    mp_security_code_length: Number(card.security_code?.length || 3),
+  };
+}
+
+export async function removeCardFromMercadoPagoVault(env, customerId, cardId) {
+  const token = String(env.MP_ACCESS_TOKEN || "").trim();
+  if (!token || !customerId || !cardId) return;
+  try {
+    const client = new MercadoPagoConfig({ accessToken: token });
+    const customers = new Customer(client);
+    await customers.removeCard({
+      customerId: String(customerId),
+      cardId: String(cardId),
+    });
+  } catch {
+    // Non-fatal: card might already be removed from Mercado Pago.
   }
 }

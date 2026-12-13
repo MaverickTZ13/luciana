@@ -1,6 +1,18 @@
+export type MercadoPagoField = {
+  mount: (containerId: string) => MercadoPagoField | void;
+  unmount?: () => void;
+};
+
 export type MercadoPagoInstance = {
   yape: (opts: { otp: string; phoneNumber: string }) => {
     create: () => Promise<{ id: string }>;
+  };
+  fields: {
+    create: (
+      type: string,
+      options?: Record<string, unknown>,
+    ) => MercadoPagoField;
+    createCardToken: (opts: { cardId: string }) => Promise<{ id: string }>;
   };
   bricks: () => {
     create: (

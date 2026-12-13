@@ -3239,3 +3239,126 @@ button.role-metric:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* === Bóveda Mercado Pago y Autocompletado de tarjeta dentro de Luciana === */
+.pm-submode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.pm-submode-row .pm-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pm-vault-box {
+  display: grid;
+  gap: 12px;
+}
+.pm-vault-intro {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: #edf7f2;
+  border: 1px solid #c5e6d8;
+  color: #164b3a;
+  font-size: 13px;
+}
+.pm-vault-intro svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--green);
+}
+.pm-vault-intro p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.pm-vault-default-wrap {
+  display: flex;
+  align-items: center;
+  padding-top: 18px;
+}
+.mp-brick-container {
+  min-height: 120px;
+}
+.vault-checkout-form {
+  display: grid;
+  gap: 14px;
+}
+.vault-checkout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vault-checkout-head .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.vault-autofill-summary {
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, #f3faf6 0%, #eef4ff 100%);
+  border: 1px solid #c5e3d6;
+}
+.vault-autofill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+.vault-autofill-grid small {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.vault-autofill-grid strong {
+  font-size: 13px;
+  color: var(--text);
+  word-break: break-word;
+}
+.vault-cvv-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.vault-cvv-field-wrap {
+  flex: 1 1 200px;
+  display: grid;
+  gap: 6px;
+}
+.vault-cvv-field-wrap label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mp-secure-cvv-box {
+  height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  border: 1.5px solid var(--green);
+  background: #fff;
+  display: flex;
+  align-items: center;
+}
+.mp-secure-cvv-box iframe {
+  width: 100% !important;
+  height: 40px !important;
+}
+@media (max-width: 640px) {
+  .vault-autofill-grid {
+    grid-template-columns: 1fr;
+  }
+}

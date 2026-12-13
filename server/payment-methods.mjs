@@ -176,6 +176,55 @@ export function createPaymentMethod(state, rawInput, user, addAudit) {
   return entry;
 }
 
+export function saveVaultPaymentMethod(state, vaultCard, user, addAudit) {
+  const methods = ensurePaymentMethods(state);
+  if (methods.length >= 25) {
+    fail("Se alcanzó el límite de 25 medios de pago configurados.", 409);
+  }
+  const existing = methods.find(
+    (m) =>
+      m.type === "card" &&
+      m.mp_card_id &&
+      m.mp_card_id === vaultCard.mp_card_id,
+  );
+  const makeDefault =
+    vaultCard.is_default || !methods.some((m) => m.active && m.is_default);
+  if (makeDefault) {
+    for (const m of methods) m.is_default = false;
+  }
+  if (existing) {
+    Object.assign(existing, {
+      ...vaultCard,
+      active: true,
+      is_default: makeDefault,
+    });
+    addAudit(
+      state,
+      user.name,
+      "Tarjeta vinculada en bóveda Mercado Pago",
+      formatPaymentMethodLabel(existing),
+    );
+    return existing;
+  }
+  const id = state.next.payment_methods++;
+  const entry = {
+    id,
+    ...vaultCard,
+    active: true,
+    is_default: makeDefault,
+    created_by: user.name,
+    created_at: new Date().toISOString(),
+  };
+  methods.push(entry);
+  addAudit(
+    state,
+    user.name,
+    "Tarjeta vinculada en bóveda Mercado Pago",
+    formatPaymentMethodLabel(entry),
+  );
+  return entry;
+}
+
 export function updatePaymentMethod(state, id, rawPatch, user, addAudit) {
   const patch = paymentMethodPatchInput.parse(rawPatch);
   const methods = ensurePaymentMethods(state);
@@ -208,5 +257,5 @@ export function deletePaymentMethod(state, id, user, addAudit) {
     if (nextDefault) nextDefault.is_default = true;
   }
   addAudit(state, user.name, "Medio de pago eliminado", formatPaymentMethodLabel(removed));
-  return { ok: true };
+  return { ok: true, removed };
 }
