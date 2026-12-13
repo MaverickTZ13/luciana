@@ -803,7 +803,10 @@ export async function handleRequest(request, env, ctx = null) {
           payer: {
             type: "customer",
             id: savedCard.mp_customer_id,
-            email: savedCard.mp_payer_email || "pagos@luciana.pe",
+            email:
+              data.payer_email ||
+              savedCard.mp_payer_email ||
+              "pagos@luciana.pe",
           },
         },
         {

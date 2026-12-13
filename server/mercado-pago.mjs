@@ -354,6 +354,7 @@ export const savedCardOneClickInput = z.object({
   bill_id: z.number().int().positive(),
   saved_method_id: z.number().int().positive(),
   transaction_amount: z.coerce.number().min(1).max(50000),
+  payer_email: z.string().trim().email().max(150).optional(),
   token: z.string().trim().min(6).max(200).optional(),
 });
 

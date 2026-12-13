@@ -111,6 +111,9 @@ export function DirectProviderPayment({
         const defCard =
           cardsOnly.find((m) => m.is_default) || cardsOnly[0] || null;
         setSelectedVaultCardId(defCard ? defCard.id : null);
+        if (defCard?.mp_payer_email) {
+          setPayerEmail(defCard.mp_payer_email);
+        }
         setUseNewCardBrick(cardsOnly.length === 0);
         setMpStatus(mp);
       })
@@ -344,6 +347,12 @@ export function DirectProviderPayment({
           }
           token = tokenResult.id;
         }
+        const cleanEmail = payerEmail.trim() || selectedCard.mp_payer_email || "pagos@luciana.pe";
+        try {
+          window.localStorage.setItem("luciana:payer-email", cleanEmail);
+        } catch {
+          // ignore
+        }
         const res = await send<{
           ok: boolean;
           requires_cvv?: boolean;
@@ -354,6 +363,7 @@ export function DirectProviderPayment({
           bill_id: bill.id,
           saved_method_id: selectedCard.id,
           transaction_amount: mpRefAmount,
+          payer_email: cleanEmail,
           ...(token ? { token } : {}),
         });
         if (!res.ok && res.requires_cvv) {
@@ -671,6 +681,9 @@ export function DirectProviderPayment({
                       className={`side-card-tile ${brandTone} ${active ? "selected" : ""}`}
                       onClick={() => {
                         setSelectedVaultCardId(c.id);
+                        if (c.mp_payer_email) {
+                          setPayerEmail(c.mp_payer_email);
+                        }
                         setUseNewCardBrick(false);
                         setNeedsCvvFallback(false);
                         setCvvNotice("");
@@ -754,16 +767,15 @@ export function DirectProviderPayment({
                           value={selectedCard.expiry || "09/29"}
                         />
                       </Field>
-                      <Field label="Correo del comprobante">
+                      <Field label="Correo del comprobante (editable)">
                         <input
-                          type="text"
-                          readOnly
-                          className="autofilled-input"
-                          value={
-                            selectedCard.mp_payer_email ||
-                            payerEmail ||
-                            "pagos@luciana.pe"
-                          }
+                          type="email"
+                          autoComplete="email"
+                          value={payerEmail}
+                          onChange={(e) => setPayerEmail(e.target.value)}
+                          placeholder="pagos@luciana.pe"
+                          required
+                          disabled={mpBusy}
                         />
                       </Field>
                       {needsCvvFallback && isSelectedVaultMp ? (
