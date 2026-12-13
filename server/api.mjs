@@ -440,6 +440,36 @@ export async function handleRequest(request, env, ctx = null) {
       }
       return json({ ok: true, scheduled: false, ...result });
     }
+    if (path === "/push/background-beacon" && method === "POST") {
+      if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+        return json({ ok: false, configured: false }, 200);
+      }
+      const { state } = await readState(env.DB);
+      const hasSubs = (state.device_subscriptions || []).some(
+        (s) =>
+          s.user_id === user.id &&
+          s.keys?.p256dh &&
+          s.keys?.auth &&
+          /^https:\/\//.test(s.endpoint || ""),
+      );
+      if (!hasSubs) return json({ ok: false, noSubscriptions: true }, 200);
+      if (ctx?.waitUntil) {
+        ctx.waitUntil(
+          (async () => {
+            for (const waitMs of [10000, 10000]) {
+              await new Promise((resolve) => setTimeout(resolve, waitMs));
+              const { state: latest } = await readState(env.DB);
+              const res = await dispatchDueTodayPush(env.DB, latest, env, {
+                onlyUserId: user.id,
+                forceTest: false,
+              });
+              if (!res.dueTodayCount) break;
+            }
+          })(),
+        );
+      }
+      return json({ ok: true, scheduled: true }, 202);
+    }
     if (method === "POST" && path === "/reports/send-email") {
       const req = z
         .object({

@@ -5,17 +5,24 @@ export default {
   async scheduled(_controller, env, ctx) {
     ctx.waitUntil(
       (async () => {
-        const { state } = await readState(env.DB);
-        const result = await dispatchDueTodayPush(env.DB, state, env, {
-          onlyUserId: null,
-          forceTest: false,
-        });
-        console.log(
-          JSON.stringify({
-            event: "luciana_cron_push",
-            ...result,
-          }),
-        );
+        for (let step = 0; step < 3; step++) {
+          if (step > 0) {
+            await new Promise((resolve) => setTimeout(resolve, 10000));
+          }
+          const { state } = await readState(env.DB);
+          const result = await dispatchDueTodayPush(env.DB, state, env, {
+            onlyUserId: null,
+            forceTest: false,
+          });
+          console.log(
+            JSON.stringify({
+              event: "luciana_cron_push",
+              step,
+              ...result,
+            }),
+          );
+          if (!result.dueTodayCount || result.noSubscriptions) break;
+        }
       })(),
     );
   },

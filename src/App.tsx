@@ -30,6 +30,7 @@ import {
   enableDeviceNotifications,
   syncPushSubscription,
   triggerServerPushTest,
+  triggerCloseTabBackgroundPush,
   notifyDueTodayOnDevice,
   getDeviceNotificationState,
   type DeviceNotificationState,
@@ -133,8 +134,17 @@ export function App() {
       }
     };
     fire();
-    const timer = setInterval(fire, 20000);
-    return () => clearInterval(timer);
+    const timer = setInterval(fire, 10000);
+    const onClose = () => {
+      if (dueTodayRef.current.bills.length) {
+        triggerCloseTabBackgroundPush();
+      }
+    };
+    window.addEventListener("pagehide", onClose);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("pagehide", onClose);
+    };
   }, [user, hasDueToday, deviceNotifState]);
   const handleEnableDeviceNotifications = useCallback(async () => {
     const result = await enableDeviceNotifications();

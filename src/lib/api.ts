@@ -11,6 +11,9 @@ export class ApiError extends Error {
 export function setCsrf(value: string) {
   csrf = value;
 }
+export function getCsrf() {
+  return csrf;
+}
 export async function api<T = unknown>(
   path: string,
   options: RequestInit = {},

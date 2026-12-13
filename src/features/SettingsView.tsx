@@ -5,6 +5,7 @@ import { send } from "../lib/api";
 import {
   getDeviceNotificationState,
   enableDeviceNotifications,
+  disableDeviceNotifications,
   syncPushSubscription,
   triggerServerPushTest,
   notifyDueTodayOnDevice,
@@ -240,6 +241,25 @@ function DeviceNotificationsPanel({
               <Clock3 size={15} />
               Probar con app cerrada (10 seg)
             </button>
+            {pushReady ? (
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await disableDeviceNotifications();
+                    setPushReady(false);
+                    notify("Alertas Push en segundo plano desactivadas en este dispositivo.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Pausar Push
+              </button>
+            ) : null}
           </div>
         )}
       </div>

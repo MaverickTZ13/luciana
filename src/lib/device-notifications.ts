@@ -1,4 +1,4 @@
-import { api, send } from "./api";
+import { api, send, getCsrf } from "./api";
 import type { Bill } from "../types";
 
 export type DeviceNotificationState =
@@ -149,6 +149,46 @@ export async function triggerServerPushTest(
   repeatCount = delaySeconds > 0 ? 2 : 1,
 ): Promise<{ ok: boolean; scheduled: boolean; delay_seconds?: number; repeat_count?: number; sent?: number }> {
   return send("/push/test", { delay_seconds: delaySeconds, repeat_count: repeatCount });
+}
+
+export function triggerCloseTabBackgroundPush(): void {
+  if (typeof window === "undefined" || Notification.permission !== "granted") {
+    return;
+  }
+  const csrfToken = getCsrf();
+  if (!csrfToken) return;
+  try {
+    void fetch("/api/push/background-beacon", {
+      method: "POST",
+      keepalive: true,
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken,
+      },
+      body: "{}",
+    });
+  } catch {
+    // Ignore errors during page unload.
+  }
+}
+
+export async function disableDeviceNotifications(): Promise<void> {
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        const endpoint = sub.endpoint;
+        await sub.unsubscribe();
+        await send("/push/subscribe", { endpoint }, "DELETE").catch(() => {});
+        return;
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  await send("/push/subscribe", {}, "DELETE").catch(() => {});
 }
 
 export async function notifyDueTodayOnDevice(
