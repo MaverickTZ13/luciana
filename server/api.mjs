@@ -53,6 +53,9 @@ import {
   createCheckoutPreference,
   fetchMercadoPagoPayment,
   getMercadoPagoStatus,
+  directMercadoPagoInput,
+  processDirectMercadoPagoPayment,
+  translateMercadoPagoDetail,
 } from "./mercado-pago.mjs";
 
 import {
@@ -590,6 +593,126 @@ export async function handleRequest(request, env, ctx = null) {
         },
       );
       return json(result, 201);
+    }
+    if (method === "POST" && path === "/mercado-pago/pagar-directo") {
+      const data = directMercadoPagoInput.parse(input);
+      const { state: previewState } = await readState(env.DB);
+      const previewBill = findBill(previewState, data.bill_id);
+      const previewSupplier = previewState.suppliers.find(
+        (s) => s.id === previewBill.supplier_id,
+      );
+      const category = previewBill.category || previewSupplier?.category;
+      if (category !== "Proveedores") {
+        fail(
+          "El pago directo desde el sistema está disponible únicamente para deudas de Proveedores.",
+          403,
+        );
+      }
+      const rem = Math.max(
+        0,
+        (previewBill.amount_cents || 0) - previewBill.paid_cents,
+      );
+      assertPayable(previewBill, rem);
+      const chargedAmount =
+        data.transaction_amount >= 2 && data.transaction_amount <= 50
+          ? Number(data.transaction_amount.toFixed(2))
+          : 2.0;
+      const mpResult = await processDirectMercadoPagoPayment(
+        env,
+        { ...data, transaction_amount: chargedAmount },
+        {
+          description: `Pago referencial · ${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
+          external_reference: `bill-${previewBill.id}`,
+          idempotencyKey: randomUUID(),
+        },
+      );
+      if (mpResult.status !== "approved") {
+        fail(
+          translateMercadoPagoDetail(mpResult.status_detail, mpResult.status),
+          402,
+        );
+      }
+      const mpId = String(mpResult.id);
+      const operation = `MP-${mpId}`;
+      const methodLabel = `Mercado Pago (${mpResult.payment_method_id || data.payment_method_id} directo · cobro referencial S/ ${chargedAmount.toFixed(2)})`;
+      const paymentDate = today();
+      const voucherBytes = await createDirectPaymentVoucher({
+        billTitle: previewBill.title,
+        supplier: previewSupplier?.name || "Proveedor",
+        category,
+        amountCents: rem,
+        methodLabel,
+        operation,
+        paymentDate,
+        actor,
+      });
+      const voucherName = `comprobante-mercadopago-${mpId}.pdf`;
+      const key = `direct-vouchers/${randomUUID()}.pdf`;
+      await env.BUCKET.put(key, voucherBytes, {
+        httpMetadata: { contentType: "application/pdf" },
+      });
+      try {
+        const saved = await mutateState(env.DB, (s) => {
+          const bill = findBill(s, data.bill_id);
+          const supplier = s.suppliers.find((x) => x.id === bill.supplier_id);
+          assertPayable(bill, rem);
+          const receipt_id = s.next.receipts++;
+          s.receipts.push({
+            id: receipt_id,
+            key,
+            name: voucherName,
+            mime: "application/pdf",
+          });
+          s.payments.push({
+            id: s.next.payments++,
+            bill_id: data.bill_id,
+            amount_cents: rem,
+            method:
+              data.payment_method_id === "yape"
+                ? "Yape (Mercado Pago)"
+                : `Tarjeta ${mpResult.payment_method_id || ""}`.trim(),
+            funding_source: "other_funds",
+            kind: "recorded",
+            direct_payment: true,
+            payment_method_label: methodLabel,
+            payment_date: paymentDate,
+            operation,
+            cash_holder_id: null,
+            receipt_id,
+            receipt_name: voucherName,
+            actor,
+            actor_id: user.id,
+            destination: {
+              supplier: supplier?.name || "Proveedor",
+              reference: bill.service_reference || supplier?.reference || "",
+            },
+            review_status: user.role === "owner" ? "verified" : "pending",
+            review_revision: 0,
+            review_events: [],
+            created_at: new Date().toISOString(),
+          });
+          bill.paid_cents += rem;
+          addAudit(
+            s,
+            actor,
+            "Pago directo real Mercado Pago",
+            `${bill.title} · S/ ${(rem / 100).toFixed(2)} · ${methodLabel} · ${operation}`,
+          );
+          return {
+            ok: true,
+            status: "approved",
+            payment_id: mpId,
+            operation,
+            receipt_id,
+            method_label: methodLabel,
+            charged_pen: chargedAmount,
+          };
+        });
+        return json(saved, 201);
+      } catch (err) {
+        await env.BUCKET.delete(key);
+        throw err;
+      }
     }
     if (method === "POST" && path === "/mercado-pago/confirmar") {
       const req = z

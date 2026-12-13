@@ -1,10 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId } from "react";
 import {
   CreditCard,
   Smartphone,
   CheckCircle2,
   Zap,
   ExternalLink,
+  ShieldCheck,
 } from "lucide-react";
 import {
   Field,
@@ -14,9 +15,12 @@ import {
   useModalLock,
 } from "../components/ui";
 import { api, send, money, localToday } from "../lib/api";
+import { loadMercadoPagoSdk } from "../lib/mercadopago-sdk";
 import { receiptPayload } from "./Reviews";
 import { VoucherPreview } from "../components/VoucherPreview";
 import type { Bill, User, CashData, PaymentMethodConfig } from "../types";
+
+type InlinePayTab = "yape" | "card" | "saved";
 
 export function DirectProviderPayment({
   bill,
@@ -27,14 +31,37 @@ export function DirectProviderPayment({
   onChanged: () => void;
   notify: (message: string) => void;
 }) {
+  const brickContainerId = `mp-card-brick-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [methods, setMethods] = useState<PaymentMethodConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [mpBusy, setMpBusy] = useState(false);
   const [mpRefAmount, setMpRefAmount] = useState<number>(2);
+  const [payTab, setPayTab] = useState<InlinePayTab>("yape");
+  const [yapePhone, setYapePhone] = useState(() => {
+    try {
+      return window.localStorage.getItem("luciana:yape-phone") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [yapeOtp, setYapeOtp] = useState("");
+  const [payerEmail, setPayerEmail] = useState(() => {
+    try {
+      return (
+        window.localStorage.getItem("luciana:payer-email") ||
+        "pagos@luciana.pe"
+      );
+    } catch {
+      return "pagos@luciana.pe";
+    }
+  });
+  const [brickLoading, setBrickLoading] = useState(false);
   const [mpStatus, setMpStatus] = useState<{
     configured: boolean;
+    publicKey?: string;
+    inlineReady?: boolean;
     mode: string;
   } | null>(null);
   const [error, setError] = useState("");
@@ -44,9 +71,12 @@ export function DirectProviderPayment({
     let live = true;
     void Promise.all([
       api<PaymentMethodConfig[]>("/payment-methods"),
-      api<{ configured: boolean; mode: string }>("/mercado-pago/status").catch(
-        () => null,
-      ),
+      api<{
+        configured: boolean;
+        publicKey?: string;
+        inlineReady?: boolean;
+        mode: string;
+      }>("/mercado-pago/status").catch(() => null),
     ])
       .then(([list, mp]) => {
         if (!live) return;
@@ -66,6 +96,169 @@ export function DirectProviderPayment({
       live = false;
     };
   }, []);
+
+  // Mount Mercado Pago Card Payment Brick directly inside the page when "card" tab is active
+  useEffect(() => {
+    if (payTab !== "card" || !mpStatus?.inlineReady || !mpStatus.publicKey) {
+      return;
+    }
+    let cancelled = false;
+    let controller: { unmount?: () => void } | null = null;
+    setBrickLoading(true);
+    setError("");
+
+    void loadMercadoPagoSdk()
+      .then(async (MercadoPago) => {
+        if (cancelled) return;
+        const container = document.getElementById(brickContainerId);
+        if (!container) return;
+        container.innerHTML = "";
+        const mp = new MercadoPago(mpStatus.publicKey!, { locale: "es-PE" });
+        const bricks = mp.bricks();
+        controller = await bricks.create("cardPayment", brickContainerId, {
+          initialization: {
+            amount: mpRefAmount,
+            payer: {
+              email: payerEmail || "pagos@luciana.pe",
+            },
+          },
+          customization: {
+            visual: {
+              style: {
+                theme: "default",
+              },
+              texts: {
+                formSubmit: `Pagar S/ ${mpRefAmount.toFixed(2)} ahora`,
+              },
+            },
+            paymentMethods: {
+              maxInstallments: 1,
+            },
+          },
+          callbacks: {
+            onReady: () => {
+              if (!cancelled) setBrickLoading(false);
+            },
+            onSubmit: async (cardFormData: Record<string, unknown>) => {
+              setError("");
+              setMpBusy(true);
+              try {
+                const res = await send<{
+                  ok: boolean;
+                  operation: string;
+                  method_label: string;
+                }>("/mercado-pago/pagar-directo", {
+                  bill_id: bill.id,
+                  token: cardFormData.token,
+                  payment_method_id: cardFormData.payment_method_id,
+                  issuer_id: cardFormData.issuer_id,
+                  installments: Number(cardFormData.installments || 1),
+                  transaction_amount: mpRefAmount,
+                  payer: cardFormData.payer || { email: payerEmail },
+                });
+                onChanged();
+                notify(
+                  `¡Pago real aprobado (${res.operation}) sin salir de Luciana! Voucher PDF generado.`,
+                );
+              } catch (err) {
+                setError((err as Error).message);
+                throw err;
+              } finally {
+                setMpBusy(false);
+              }
+            },
+            onError: (err: { message?: string }) => {
+              if (!cancelled) {
+                setBrickLoading(false);
+                if (err?.message) setError(`Mercado Pago: ${err.message}`);
+              }
+            },
+          },
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setBrickLoading(false);
+          setError((err as Error).message);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      try {
+        controller?.unmount?.();
+      } catch {
+        // ignore unmount errors
+      }
+    };
+  }, [
+    payTab,
+    mpStatus?.inlineReady,
+    mpStatus?.publicKey,
+    mpRefAmount,
+    brickContainerId,
+    bill.id,
+  ]);
+
+  async function handleInlineYapePay(e: React.FormEvent) {
+    e.preventDefault();
+    if (!mpStatus?.publicKey) {
+      setError("Falta MP_PUBLIC_KEY en el servidor para pagos directos en página.");
+      return;
+    }
+    const cleanPhone = yapePhone.replace(/\D/g, "");
+    const cleanOtp = yapeOtp.replace(/\D/g, "");
+    if (!/^9\d{8}$/.test(cleanPhone)) {
+      setError("Ingresa un número de celular Yape válido de 9 dígitos.");
+      return;
+    }
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setError("Ingresa el código de aprobación Yape de 6 dígitos.");
+      return;
+    }
+    setMpBusy(true);
+    setError("");
+    try {
+      try {
+        window.localStorage.setItem("luciana:yape-phone", cleanPhone);
+        window.localStorage.setItem("luciana:payer-email", payerEmail.trim());
+      } catch {
+        // ignore
+      }
+      const MercadoPago = await loadMercadoPagoSdk();
+      const mp = new MercadoPago(mpStatus.publicKey, { locale: "es-PE" });
+      const yapeToken = await mp
+        .yape({ phoneNumber: cleanPhone, otp: cleanOtp })
+        .create();
+      if (!yapeToken?.id) {
+        throw new Error("Mercado Pago no devolvió un token válido de Yape.");
+      }
+      const res = await send<{
+        ok: boolean;
+        operation: string;
+        method_label: string;
+      }>("/mercado-pago/pagar-directo", {
+        bill_id: bill.id,
+        token: yapeToken.id,
+        payment_method_id: "yape",
+        installments: 1,
+        transaction_amount: mpRefAmount,
+        payer: { email: payerEmail.trim() || "pagos@luciana.pe" },
+      });
+      setYapeOtp("");
+      onChanged();
+      notify(
+        `¡Pago real con Yape aprobado (${res.operation}) aquí mismo! Voucher PDF generado.`,
+      );
+    } catch (err) {
+      const msg =
+        (err as Error)?.message ||
+        "No se pudo procesar el pago con Yape. Verifica el celular y el código de 6 dígitos.";
+      setError(msg);
+    } finally {
+      setMpBusy(false);
+    }
+  }
 
   async function handleMercadoPagoCheckout() {
     setMpBusy(true);
@@ -123,116 +316,253 @@ export function DirectProviderPayment({
     <section className="detail-section direct-pay-box">
       <div className="section-head">
         <h3>
-          <Zap size={18} /> Pagar directo al proveedor desde el sistema
+          <Zap size={18} /> Pagar directo al proveedor (sin salir de Luciana)
         </h3>
         <span className="badge green">Proveedores · PEN</span>
       </div>
 
-      <div className="mp-checkout-box">
-        <div className="mp-checkout-copy">
-          <strong>
-            <CreditCard size={16} /> Pagar con tarjeta / Yape vía Mercado Pago
-            (Cobro referencial S/ {mpRefAmount.toFixed(2)})
-          </strong>
-          <small>
-            Cobra un monto referencial mínimo en soles (PEN) que supera la
-            comisión de Mercado Pago Perú para validar tu tarjeta/Yape y marcar
-            como pagada la deuda de {money(bill.remaining_cents)}.
-            {mpStatus
-              ? mpStatus.configured
-                ? ` · Conectado (${mpStatus.mode === "sandbox" ? "Modo prueba" : "Producción"})`
-                : " · Configura MP_ACCESS_TOKEN para activar"
-              : ""}
-          </small>
-        </div>
-        <div className="chart-mode-pills" role="group" aria-label="Monto referencial Mercado Pago">
-          {[2, 5].map((amt) => (
-            <button
-              key={amt}
-              type="button"
-              className={`chart-pill ${mpRefAmount === amt ? "active" : ""}`}
-              disabled={mpBusy || busy}
-              onClick={() => setMpRefAmount(amt)}
-            >
-              S/ {amt.toFixed(2)} {amt === 2 ? "(Mínimo)" : "(Tarjetas)"}
-            </button>
-          ))}
-        </div>
+      <div className="inline-pay-tabs" role="tablist" aria-label="Modo de pago directo">
         <button
           type="button"
-          className="button mp-pay-button"
-          disabled={mpBusy || busy}
-          onClick={() => void handleMercadoPagoCheckout()}
+          role="tab"
+          aria-selected={payTab === "yape"}
+          className={`inline-pay-tab ${payTab === "yape" ? "active" : ""}`}
+          onClick={() => {
+            setPayTab("yape");
+            setError("");
+          }}
         >
-          <CreditCard size={17} />
-          {mpBusy
-            ? "Conectando con Mercado Pago…"
-            : `Pagar S/ ${mpRefAmount.toFixed(2)} referencial con Mercado Pago`}
-          <ExternalLink size={15} />
+          <Smartphone size={15} />
+          Yape aquí mismo
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={payTab === "card"}
+          className={`inline-pay-tab ${payTab === "card" ? "active" : ""}`}
+          onClick={() => {
+            setPayTab("card");
+            setError("");
+          }}
+        >
+          <CreditCard size={15} />
+          Tarjeta aquí mismo
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={payTab === "saved"}
+          className={`inline-pay-tab ${payTab === "saved" ? "active" : ""}`}
+          onClick={() => {
+            setPayTab("saved");
+            setError("");
+          }}
+        >
+          <ShieldCheck size={15} />
+          Medios del admin / Checkout Pro
         </button>
       </div>
 
-      <p className="muted mp-or-divider">
-        O paga con una billetera digital / tarjeta previamente configurada por el
-        administrador:
-      </p>
+      {payTab !== "saved" ? (
+        <div className="mp-inline-card">
+          <div className="mp-inline-top">
+            <small className="muted">
+              Cobro real directo vía Mercado Pago Perú (sin salir de esta página)
+              para liquidar la deuda de <strong>{money(bill.remaining_cents)}</strong>:
+            </small>
+            <div className="chart-mode-pills" role="group" aria-label="Monto referencial Mercado Pago">
+              {[2, 5].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  className={`chart-pill ${mpRefAmount === amt ? "active" : ""}`}
+                  disabled={mpBusy || busy}
+                  onClick={() => setMpRefAmount(amt)}
+                >
+                  S/ {amt.toFixed(2)} {amt === 2 ? "(Mínimo)" : "(Tarjetas)"}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      {loading ? (
-        <p className="muted">Cargando medios configurados…</p>
-      ) : !methods.length ? (
-        <div className="notice">
-          <strong>Sin medios configurados</strong>
-          <p>
-            El administrador debe registrar al menos una billetera digital (Yape /
-            Plin) o tarjeta en <b>Configuración → Billeteras digitales y tarjetas</b>.
-          </p>
+          {!mpStatus?.inlineReady ? (
+            <div className="notice">
+              Configura <code>MP_ACCESS_TOKEN</code> y <code>MP_PUBLIC_KEY</code>{" "}
+              para habilitar pagos reales incrustados en esta página.
+            </div>
+          ) : payTab === "yape" ? (
+            <form onSubmit={handleInlineYapePay} className="inline-yape-form">
+              <div className="form-grid">
+                <Field
+                  label="Celular Yape (9 dígitos)"
+                  hint="Se recuerda automáticamente en este navegador para futuros pagos."
+                >
+                  <input
+                    type="tel"
+                    autoComplete="tel"
+                    value={yapePhone}
+                    onChange={(e) =>
+                      setYapePhone(e.target.value.replace(/\D/g, "").slice(0, 9))
+                    }
+                    placeholder="987654321"
+                    pattern="9[0-9]{8}"
+                    maxLength={9}
+                    required
+                    disabled={mpBusy}
+                  />
+                </Field>
+                <Field
+                  label="Código de aprobación Yape (6 dígitos)"
+                  hint="Ábrelo en tu app Yape → Aprobar compras."
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={yapeOtp}
+                    onChange={(e) =>
+                      setYapeOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
+                    placeholder="123456"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    required
+                    disabled={mpBusy}
+                  />
+                </Field>
+              </div>
+              <Field label="Correo del comprobante">
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={payerEmail}
+                  onChange={(e) => setPayerEmail(e.target.value)}
+                  placeholder="pagos@luciana.pe"
+                  required
+                  disabled={mpBusy}
+                />
+              </Field>
+              <FormError message={error} />
+              <button
+                type="submit"
+                className="button mp-pay-button"
+                disabled={mpBusy}
+              >
+                <Smartphone size={17} />
+                {mpBusy
+                  ? "Procesando cobro real con Yape…"
+                  : `Pagar S/ ${mpRefAmount.toFixed(2)} con Yape ahora`}
+              </button>
+            </form>
+          ) : (
+            <div className="inline-card-brick-wrap">
+              <p className="muted">
+                Ingresa tu tarjeta de débito o crédito directamente aquí (compatible
+                con autocompletado de Chrome/Edge, sin salir de Luciana):
+              </p>
+              {brickLoading ? (
+                <p className="muted">Cargando formulario seguro de tarjeta…</p>
+              ) : null}
+              <div id={brickContainerId} />
+              <FormError message={error} />
+            </div>
+          )}
         </div>
       ) : (
-        <form onSubmit={handleDirectPay} className="direct-pay-form">
-          <div className="pm-selector-list" role="radiogroup" aria-label="Medios de pago configurados">
-            {methods.map((m) => (
-              <label
-                key={m.id}
-                className={`pm-selector-option ${selectedId === m.id ? "selected" : ""}`}
+        <>
+          <div className="mp-checkout-box">
+            <div className="mp-checkout-copy">
+              <strong>
+                <CreditCard size={16} /> Abrir pasarela externa Mercado Pago
+                Checkout Pro
+              </strong>
+              <small>
+                Alternativa con redirección a Mercado Pago Perú (S/{" "}
+                {mpRefAmount.toFixed(2)} referencial).
+              </small>
+            </div>
+            <button
+              type="button"
+              className="button mp-pay-button"
+              disabled={mpBusy || busy}
+              onClick={() => void handleMercadoPagoCheckout()}
+            >
+              <CreditCard size={17} />
+              {mpBusy
+                ? "Conectando con Mercado Pago…"
+                : `Ir a Checkout Pro (S/ ${mpRefAmount.toFixed(2)})`}
+              <ExternalLink size={15} />
+            </button>
+          </div>
+
+          <p className="muted mp-or-divider">
+            O paga en 1 clic con una billetera digital / tarjeta preconfigurada por
+            el administrador:
+          </p>
+
+          {loading ? (
+            <p className="muted">Cargando medios configurados…</p>
+          ) : !methods.length ? (
+            <div className="notice">
+              <strong>Sin medios configurados</strong>
+              <p>
+                El administrador debe registrar al menos una billetera digital (Yape
+                / Plin) o tarjeta en{" "}
+                <b>Configuración → Billeteras digitales y tarjetas</b>.
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleDirectPay} className="direct-pay-form">
+              <div
+                className="pm-selector-list"
+                role="radiogroup"
+                aria-label="Medios de pago configurados"
               >
-                <input
-                  type="radio"
-                  name="payment_method_id"
-                  value={m.id}
-                  checked={selectedId === m.id}
-                  onChange={() => setSelectedId(m.id)}
-                  disabled={busy || mpBusy}
-                />
-                <span className="pm-icon">
-                  {m.type === "wallet" ? (
-                    <Smartphone size={18} />
-                  ) : (
-                    <CreditCard size={18} />
-                  )}
-                </span>
-                <span>
-                  <strong>
-                    {m.label} ({m.provider})
-                  </strong>
-                  <small>
-                    {m.type === "wallet"
-                      ? `Billetera digital · ${m.phone_masked}`
-                      : `Tarjeta ${m.card_type || ""} · •••• ${m.last4} · Vence ${m.expiry}`}
-                  </small>
-                </span>
-                {selectedId === m.id ? <CheckCircle2 size={17} /> : null}
-              </label>
-            ))}
-          </div>
-          <div className="direct-pay-summary">
-            <span>Importe a pagar ahora</span>
-            <strong>{money(bill.remaining_cents)}</strong>
-          </div>
-          <FormError message={error} />
-          <Submit busy={busy} disabled={!selectedId || mpBusy}>
-            Pagar {money(bill.remaining_cents)} directo (billetera / tarjeta)
-          </Submit>
-        </form>
+                {methods.map((m) => (
+                  <label
+                    key={m.id}
+                    className={`pm-selector-option ${selectedId === m.id ? "selected" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="payment_method_id"
+                      value={m.id}
+                      checked={selectedId === m.id}
+                      onChange={() => setSelectedId(m.id)}
+                      disabled={busy || mpBusy}
+                    />
+                    <span className="pm-icon">
+                      {m.type === "wallet" ? (
+                        <Smartphone size={18} />
+                      ) : (
+                        <CreditCard size={18} />
+                      )}
+                    </span>
+                    <span>
+                      <strong>
+                        {m.label} ({m.provider})
+                      </strong>
+                      <small>
+                        {m.type === "wallet"
+                          ? `Billetera digital · ${m.phone_masked}`
+                          : `Tarjeta ${m.card_type || ""} · •••• ${m.last4} · Vence ${m.expiry}`}
+                      </small>
+                    </span>
+                    {selectedId === m.id ? <CheckCircle2 size={17} /> : null}
+                  </label>
+                ))}
+              </div>
+              <div className="direct-pay-summary">
+                <span>Importe a pagar ahora</span>
+                <strong>{money(bill.remaining_cents)}</strong>
+              </div>
+              <FormError message={error} />
+              <Submit busy={busy} disabled={!selectedId || mpBusy}>
+                Pagar {money(bill.remaining_cents)} directo (billetera / tarjeta)
+              </Submit>
+            </form>
+          )}
+        </>
       )}
     </section>
   );

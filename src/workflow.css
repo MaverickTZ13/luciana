@@ -2909,3 +2909,49 @@ button.role-metric:hover {
   font-size: 11px;
   margin-top: 2px;
 }
+
+/* === Pago directo incrustado (Yape y Card Payment Brick en la misma página) === */
+.inline-pay-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+.inline-pay-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 13px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.inline-pay-tab.active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+.mp-inline-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid #b5dcf7;
+  background: #fff;
+}
+.mp-inline-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.inline-yape-form,
+.inline-card-brick-wrap {
+  display: grid;
+  gap: 12px;
+}
