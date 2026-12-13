@@ -164,7 +164,7 @@ export function ReviewCard({
             <div className="review-actions">
               <Field
                 label={`Comentario para el abono #${p.id}`}
-                hint="Obligatorio al observar. Revisar no confirma la transferencia bancaria."
+                hint="Obligatorio al observar. Solo el gerente puede validar u observar vouchers."
               >
                 <textarea
                   value={note}
@@ -180,7 +180,7 @@ export function ReviewCard({
                   onClick={() => void review("verified")}
                 >
                   <ShieldCheck size={16} />
-                  Marcar revisado
+                  Validar voucher
                 </button>
                 <button
                   className="button"
@@ -191,6 +191,11 @@ export function ReviewCard({
                 </button>
               </div>
             </div>
+          ) : status === "pending" ? (
+            <p className="muted">
+              Pendiente de revisión. Solo el <strong>Gerente</strong> puede
+              validar u observar este voucher.
+            </p>
           ) : null}
           {canCorrect ? (
             <form

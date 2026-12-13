@@ -129,11 +129,25 @@ test("Req 2: Admin configures wallets/cards and Proveedores debts can be paid di
   assert.ok(paid.data.operation.startsWith("DIR-MASTERCARD-"));
   assert.ok(paid.data.receipt_id > 0);
 
-  // Verify bill is now Pagado and has a verified auto-generated PDF voucher
+  // Verify bill is now Pagado and assistant-created payment awaits manager validation
   const detail = (await manager(`/bills/${providerBill.id}`)).data;
   assert.equal(detail.status, "Pagado");
   assert.equal(detail.payments[0].direct_payment, true);
-  assert.equal(detail.payments[0].review_status, "verified");
+  assert.equal(detail.payments[0].review_status, "pending");
+
+  // Assistant cannot validate vouchers (403); Manager can (200)
+  const assistantReview = await assistant(`/payments/${detail.payments[0].id}/review`, "POST", {
+    status: "verified",
+    note: "",
+    revision: 0,
+  });
+  assert.equal(assistantReview.status, 403);
+  const managerReview = await manager(`/payments/${detail.payments[0].id}/review`, "POST", {
+    status: "verified",
+    note: "Voucher validado",
+    revision: 0,
+  });
+  assert.equal(managerReview.status, 200);
 
   // Deactivate card and ensure it cannot be used anymore
   assert.equal(
