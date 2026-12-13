@@ -535,12 +535,16 @@ export async function handleRequest(request, env, ctx = null) {
         const supplier = state.suppliers.find((s) => s.id === bill.supplier_id);
         const rem = Math.max(0, (bill.amount_cents || 0) - bill.paid_cents);
         assertPayable(bill, rem);
-        title = title || `${bill.title} · ${supplier?.name || "Proveedor"}`;
+        const debtSol = (rem / 100).toFixed(2);
+        title =
+          title ||
+          `Pago referencial · ${bill.title} (Deuda S/ ${debtSol})`;
         description =
           description ||
-          `Pago de deuda ${bill.title} (${supplier?.name || "Proveedor"})`;
+          `Cobro referencial mínimo Mercado Pago (S/ 1.00) por ${bill.title} - ${supplier?.name || "Proveedor"} (monto deuda S/ ${debtSol})`;
         quantity = 1;
-        unit_price = rem / 100;
+        // Monto mínimo oficial de Mercado Pago Perú para tarjetas y Yape (S/ 1.00)
+        unit_price = 1.0;
       }
       const result = await createCheckoutPreference(
         env,
@@ -604,8 +608,8 @@ export async function handleRequest(request, env, ctx = null) {
         (s) => s.id === previewBill.supplier_id,
       );
       const rem = Math.max(0, (previewBill.amount_cents || 0) - previewBill.paid_cents);
-      const mpAmountCents = Math.round(Number(mpPayment.transaction_amount || 0) * 100);
-      const amount = Math.min(rem, mpAmountCents > 0 ? mpAmountCents : rem);
+      const mpChargedSol = Number(mpPayment.transaction_amount || 1).toFixed(2);
+      const amount = rem;
       if (amount <= 0) {
         return json({
           ok: true,
@@ -615,7 +619,7 @@ export async function handleRequest(request, env, ctx = null) {
           operation,
         });
       }
-      const methodLabel = `Mercado Pago (${mpPayment.payment_method_id || "Checkout Pro"})`;
+      const methodLabel = `Mercado Pago (${mpPayment.payment_method_id || "Checkout Pro"} · cobro referencial S/ ${mpChargedSol})`;
       const paymentDate = today();
       const voucherBytes = await createDirectPaymentVoucher({
         billTitle: previewBill.title,

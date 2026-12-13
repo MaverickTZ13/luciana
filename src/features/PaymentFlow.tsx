@@ -76,9 +76,9 @@ export function DirectProviderPayment({
         preference_id: string;
       }>("/crear-pago", {
         bill_id: bill.id,
-        title: `${bill.title} · ${bill.supplier}`,
+        title: `Pago referencial · ${bill.title} (${bill.supplier})`,
         quantity: 1,
-        unit_price: Number(((bill.remaining_cents || 0) / 100).toFixed(2)),
+        unit_price: 1.0,
       });
       if (!res.init_point) {
         throw new Error("Mercado Pago no devolvió el enlace de pago.");
@@ -130,13 +130,13 @@ export function DirectProviderPayment({
       <div className="mp-checkout-box">
         <div className="mp-checkout-copy">
           <strong>
-            <CreditCard size={16} /> Pagar con tarjeta / billetera vía Mercado
-            Pago (Checkout Pro)
+            <CreditCard size={16} /> Pagar con tarjeta / Yape vía Mercado Pago
+            (Cobro referencial S/ 1.00)
           </strong>
           <small>
-            Te redirige al checkout oficial de Mercado Pago en soles (PEN) para
-            ingresar tu tarjeta o billetera digital y debitar directamente a la
-            cuenta configurada.
+            Cobra el monto mínimo referencial permitido por Mercado Pago Perú (
+            <strong>S/ 1.00</strong>) para validar tu tarjeta/Yape y marcar como
+            pagada la deuda de {money(bill.remaining_cents)}.
             {mpStatus
               ? mpStatus.configured
                 ? ` · Conectado (${mpStatus.mode === "sandbox" ? "Modo prueba" : "Producción"})`
@@ -153,7 +153,7 @@ export function DirectProviderPayment({
           <CreditCard size={17} />
           {mpBusy
             ? "Conectando con Mercado Pago…"
-            : `Pagar ${money(bill.remaining_cents)} con Mercado Pago`}
+            : "Pagar S/ 1.00 referencial con Mercado Pago"}
           <ExternalLink size={15} />
         </button>
       </div>
