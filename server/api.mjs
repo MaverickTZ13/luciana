@@ -791,30 +791,47 @@ export async function handleRequest(request, env, ctx = null) {
         data.transaction_amount >= 2 && data.transaction_amount <= 50
           ? Number(data.transaction_amount.toFixed(2))
           : 2.0;
-      const mpResult = await processDirectMercadoPagoPayment(
-        env,
-        {
-          bill_id: data.bill_id,
-          token: cardToken,
-          payment_method_id: savedCard.mp_payment_method_id || undefined,
-          issuer_id: savedCard.mp_issuer_id || undefined,
-          installments: 1,
-          transaction_amount: chargedAmount,
-          payer: {
-            type: "customer",
-            id: savedCard.mp_customer_id,
-            email:
-              data.payer_email ||
-              savedCard.mp_payer_email ||
-              "pagos@luciana.pe",
+      let mpResult;
+      try {
+        mpResult = await processDirectMercadoPagoPayment(
+          env,
+          {
+            bill_id: data.bill_id,
+            token: cardToken,
+            payment_method_id: savedCard.mp_payment_method_id || undefined,
+            issuer_id: savedCard.mp_issuer_id || undefined,
+            installments: 1,
+            transaction_amount: chargedAmount,
+            payer: {
+              type: "customer",
+              id: savedCard.mp_customer_id,
+              email:
+                data.payer_email ||
+                savedCard.mp_payer_email ||
+                "pagos@luciana.pe",
+            },
           },
-        },
-        {
-          description: `Pago referencial · ${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
-          external_reference: `bill-${previewBill.id}`,
-          idempotencyKey: randomUUID(),
-        },
-      );
+          {
+            description: `Pago referencial · ${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
+            external_reference: `bill-${previewBill.id}`,
+            idempotencyKey: randomUUID(),
+          },
+        );
+      } catch (err) {
+        if (
+          String(err?.message || "")
+            .toLowerCase()
+            .includes("security_code")
+        ) {
+          return json({
+            ok: false,
+            requires_cvv: true,
+            message:
+              "Mercado Pago Perú exige ingresar los 3 dígitos del CVV para confirmar el cobro con tarjeta guardada.",
+          });
+        }
+        throw err;
+      }
       if (mpResult.status !== "approved") {
         if (
           !data.token &&

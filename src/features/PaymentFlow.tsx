@@ -47,7 +47,6 @@ export function DirectProviderPayment({
     null,
   );
   const [useNewCardBrick, setUseNewCardBrick] = useState(false);
-  const [needsCvvFallback, setNeedsCvvFallback] = useState(false);
   const [cvvNotice, setCvvNotice] = useState("");
   const [cvvReady, setCvvReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -150,12 +149,12 @@ export function DirectProviderPayment({
     payTab === "card" && savedCards.length > 0 && !useNewCardBrick && selectedCard,
   );
 
-  // Mount compact Mercado Pago Secure CVV Field ONLY if bank requested CVV fallback
+  // Mount compact Mercado Pago Secure CVV Field automatically for Bóveda MP cards
+  // (Mercado Pago Perú requires security_code_id on saved-card payments)
   useEffect(() => {
     if (
       !showingSideBySideCards ||
       !isSelectedVaultMp ||
-      !needsCvvFallback ||
       !mpStatus?.publicKey ||
       !selectedCard
     ) {
@@ -204,7 +203,6 @@ export function DirectProviderPayment({
   }, [
     showingSideBySideCards,
     isSelectedVaultMp,
-    needsCvvFallback,
     mpStatus?.publicKey,
     selectedCard?.id,
     selectedCard?.mp_card_id,
@@ -332,22 +330,21 @@ export function DirectProviderPayment({
     setCvvNotice("");
     try {
       if (isSelectedVaultMp && selectedCard.mp_card_id) {
-        let token: string | undefined;
-        if (needsCvvFallback) {
-          if (!mpVaultRef.current) {
-            throw new Error(
-              "El campo seguro de CVV aún se está cargando. Intenta de nuevo.",
-            );
-          }
-          const tokenResult = await mpVaultRef.current.fields.createCardToken({
-            cardId: selectedCard.mp_card_id,
-          });
-          if (!tokenResult?.id) {
-            throw new Error("Ingresa el código de seguridad (CVV) de tu tarjeta.");
-          }
-          token = tokenResult.id;
+        if (!mpVaultRef.current) {
+          throw new Error(
+            "El campo seguro de CVV aún se está cargando. Espera un segundo e intenta de nuevo.",
+          );
         }
-        const cleanEmail = payerEmail.trim() || selectedCard.mp_payer_email || "pagos@luciana.pe";
+        const tokenResult = await mpVaultRef.current.fields.createCardToken({
+          cardId: selectedCard.mp_card_id,
+        });
+        if (!tokenResult?.id) {
+          throw new Error(
+            "Ingresa los 3 dígitos del CVV de tu tarjeta para confirmar el pago.",
+          );
+        }
+        const cleanEmail =
+          payerEmail.trim() || selectedCard.mp_payer_email || "pagos@luciana.pe";
         try {
           window.localStorage.setItem("luciana:payer-email", cleanEmail);
         } catch {
@@ -364,13 +361,12 @@ export function DirectProviderPayment({
           saved_method_id: selectedCard.id,
           transaction_amount: mpRefAmount,
           payer_email: cleanEmail,
-          ...(token ? { token } : {}),
+          token: tokenResult.id,
         });
         if (!res.ok && res.requires_cvv) {
-          setNeedsCvvFallback(true);
           setCvvNotice(
             res.message ||
-              "Tu banco solicitó confirmar el CVV de 3 dígitos. Los demás datos siguen llenos.",
+              "Ingresa el CVV de 3 dígitos de tu tarjeta para autorizar el pago.",
           );
           return;
         }
@@ -685,7 +681,6 @@ export function DirectProviderPayment({
                           setPayerEmail(c.mp_payer_email);
                         }
                         setUseNewCardBrick(false);
-                        setNeedsCvvFallback(false);
                         setCvvNotice("");
                         setError("");
                       }}
@@ -710,7 +705,6 @@ export function DirectProviderPayment({
                   className={`side-card-new-btn ${useNewCardBrick ? "selected" : ""}`}
                   onClick={() => {
                     setUseNewCardBrick(true);
-                    setNeedsCvvFallback(false);
                     setCvvNotice("");
                     setError("");
                   }}
@@ -778,17 +772,17 @@ export function DirectProviderPayment({
                           disabled={mpBusy}
                         />
                       </Field>
-                      {needsCvvFallback && isSelectedVaultMp ? (
+                      {isSelectedVaultMp ? (
                         <div className="vault-cvv-field-wrap">
                           <label htmlFor={securityFieldId}>
-                            <Lock size={13} /> Confirmar CVV (requerido por tu banco)
+                            <Lock size={13} /> Código de seguridad (CVV) — único campo por escribir
                           </label>
                           <div
                             id={securityFieldId}
                             className="mp-secure-cvv-box"
                           />
                           {!cvvReady ? (
-                            <small className="muted">Cargando campo CVV…</small>
+                            <small className="muted">Cargando campo seguro CVV…</small>
                           ) : null}
                         </div>
                       ) : (
@@ -811,17 +805,13 @@ export function DirectProviderPayment({
                     <button
                       type="submit"
                       className="button mp-pay-button"
-                      disabled={
-                        mpBusy || (needsCvvFallback && isSelectedVaultMp && !cvvReady)
-                      }
+                      disabled={mpBusy || (isSelectedVaultMp && !cvvReady)}
                     >
                       <CreditCard size={17} />
                       {mpBusy
                         ? "Procesando pago…"
                         : isSelectedVaultMp
-                          ? needsCvvFallback
-                            ? `Confirmar CVV y pagar S/ ${mpRefAmount.toFixed(2)}`
-                            : `Pagar S/ ${mpRefAmount.toFixed(2)} ahora (1 clic)`
+                          ? `Pagar S/ ${mpRefAmount.toFixed(2)} ahora con Mercado Pago`
                           : `Pagar ${money(bill.remaining_cents)} ahora (1 clic)`}
                     </button>
                   </form>
