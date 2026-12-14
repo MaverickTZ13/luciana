@@ -68,10 +68,13 @@ export const directMercadoPagoInput = z.object({
   issuer_id: z.union([z.string(), z.number()]).optional().nullable(),
   installments: z.coerce.number().int().min(1).max(12).default(1),
   transaction_amount: z.coerce.number().min(1).max(50000),
+  device_id: z.string().trim().max(250).optional(),
   payer: z.object({
     type: z.enum(["customer", "guest"]).optional(),
     id: z.string().trim().min(3).max(120).optional(),
     email: z.string().trim().email().max(150),
+    first_name: z.string().trim().max(80).optional(),
+    last_name: z.string().trim().max(80).optional(),
     identification: z
       .object({
         type: z.string().trim().max(20).optional(),
@@ -89,7 +92,7 @@ const mpStatusMessages = {
   cc_rejected_call_for_authorize: "Tu banco requiere autorizar este pago (activa compras por internet en tu app bancaria).",
   cc_rejected_card_disabled: "La tarjeta no está activa para compras por internet.",
   cc_rejected_duplicated_payment: "Ya realizaste un pago idéntico hace unos instantes.",
-  cc_rejected_high_risk: "Mercado Pago rechazó el pago por validación antifraude (evita usar la tarjeta del mismo titular de la cuenta vendedora o prueba con Yape).",
+  cc_rejected_high_risk: "Mercado Pago rechazó este intento por su filtro antifraude (prueba seleccionando S/ 5.00, usando un correo distinto al del vendedor, verificando compras por internet en la app del banco o pagando con Yape).",
   cc_rejected_insufficient_amount: "Fondos insuficientes en la tarjeta o cuenta.",
   cc_rejected_invalid_installments: "La tarjeta no admite esa cantidad de cuotas.",
   cc_rejected_max_attempts: "Superaste el máximo de intentos permitidos con esta tarjeta.",
@@ -104,17 +107,50 @@ export function translateMercadoPagoDetail(detail, status) {
   return `Pago rechazado por Mercado Pago (${detail || status || "error desconocido"}).`;
 }
 
-export async function processDirectMercadoPagoPayment(env, data, { description, external_reference, idempotencyKey }) {
+function splitName(fullName) {
+  const parts = String(fullName || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!parts.length) return { first_name: "Cliente", last_name: "Luciana" };
+  if (parts.length === 1) return { first_name: parts[0], last_name: parts[0] };
+  return {
+    first_name: parts[0].slice(0, 60),
+    last_name: parts.slice(1).join(" ").slice(0, 60),
+  };
+}
+
+export async function processDirectMercadoPagoPayment(
+  env,
+  data,
+  {
+    description,
+    external_reference,
+    idempotencyKey,
+    item,
+    payerName,
+    deviceId,
+    ipAddress,
+  },
+) {
   const token = String(env.MP_ACCESS_TOKEN || "").trim();
   if (!token) {
     fail("Falta configurar MP_ACCESS_TOKEN en el servidor.", 503);
   }
   const client = new MercadoPagoConfig({ accessToken: token });
   const payment = new Payment(client);
+  const amount = Number(Number(data.transaction_amount).toFixed(2));
+  const parsedName = splitName(
+    data.payer.first_name
+      ? `${data.payer.first_name} ${data.payer.last_name || ""}`
+      : payerName,
+  );
   const body = {
-    transaction_amount: Number(Number(data.transaction_amount).toFixed(2)),
+    transaction_amount: amount,
     token: data.token,
     description,
+    statement_descriptor: "LUCIANA PAGOS",
+    binary_mode: false,
     installments: data.payment_method_id === "yape" ? 1 : data.installments || 1,
     ...(data.payment_method_id ? { payment_method_id: data.payment_method_id } : {}),
     ...(data.issuer_id ? { issuer_id: Number(data.issuer_id) || data.issuer_id } : {}),
@@ -126,16 +162,41 @@ export async function processDirectMercadoPagoPayment(env, data, { description, 
         }
       : {
           email: data.payer.email,
+          first_name: parsedName.first_name,
+          last_name: parsedName.last_name,
           ...(data.payer.identification?.type && data.payer.identification?.number
             ? { identification: data.payer.identification }
             : {}),
         },
+    additional_info: {
+      items: [
+        {
+          id: item?.id || external_reference || `bill-${data.bill_id}`,
+          title: (item?.title || description || "Pago a proveedor").slice(0, 120),
+          description: (item?.description || description || "Pago de deuda a proveedor en Luciana").slice(0, 250),
+          category_id: "services",
+          quantity: 1,
+          unit_price: amount,
+        },
+      ],
+      payer: {
+        first_name: parsedName.first_name,
+        last_name: parsedName.last_name,
+      },
+      ...(ipAddress ? { ip_address: ipAddress } : {}),
+    },
     external_reference,
+  };
+  const reqOpts = {
+    ...(idempotencyKey ? { idempotencyKey } : {}),
+    ...(deviceId || data.device_id
+      ? { meliSessionId: String(deviceId || data.device_id) }
+      : {}),
   };
   try {
     return await payment.create({
       body,
-      requestOptions: idempotencyKey ? { idempotencyKey } : undefined,
+      requestOptions: Object.keys(reqOpts).length ? reqOpts : undefined,
     });
   } catch (err) {
     const detail =
@@ -355,6 +416,7 @@ export const savedCardOneClickInput = z.object({
   saved_method_id: z.number().int().positive(),
   transaction_amount: z.coerce.number().min(1).max(50000),
   payer_email: z.string().trim().email().max(150).optional(),
+  device_id: z.string().trim().max(250).optional(),
   token: z.string().trim().min(6).max(200).optional(),
 });
 

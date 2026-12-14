@@ -19,6 +19,8 @@ import {
 import { api, send, money, localToday } from "../lib/api";
 import {
   loadMercadoPagoSdk,
+  loadMercadoPagoDeviceSecurity,
+  getMercadoPagoDeviceId,
   type MercadoPagoInstance,
 } from "../lib/mercadopago-sdk";
 import { receiptPayload } from "./Reviews";
@@ -83,6 +85,7 @@ export function DirectProviderPayment({
 
   useEffect(() => {
     let live = true;
+    void loadMercadoPagoDeviceSecurity();
     void Promise.all([
       api<PaymentMethodConfig[]>("/payment-methods"),
       api<{
@@ -272,6 +275,9 @@ export function DirectProviderPayment({
                   issuer_id: cardFormData.issuer_id,
                   installments: Number(cardFormData.installments || 1),
                   transaction_amount: mpRefAmount,
+                  device_id:
+                    getMercadoPagoDeviceId() ||
+                    (await loadMercadoPagoDeviceSecurity()),
                   payer: cardFormData.payer || { email: payerEmail },
                 });
                 onChanged();
@@ -361,6 +367,9 @@ export function DirectProviderPayment({
           saved_method_id: selectedCard.id,
           transaction_amount: mpRefAmount,
           payer_email: cleanEmail,
+          device_id:
+            getMercadoPagoDeviceId() ||
+            (await loadMercadoPagoDeviceSecurity()),
           token: tokenResult.id,
         });
         if (!res.ok && res.requires_cvv) {
@@ -441,6 +450,8 @@ export function DirectProviderPayment({
         payment_method_id: "yape",
         installments: 1,
         transaction_amount: mpRefAmount,
+        device_id:
+          getMercadoPagoDeviceId() || (await loadMercadoPagoDeviceSecurity()),
         payer: { email: payerEmail.trim() || "pagos@luciana.pe" },
       });
       setYapeOtp("");

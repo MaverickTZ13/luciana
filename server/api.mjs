@@ -632,13 +632,25 @@ export async function handleRequest(request, env, ctx = null) {
         data.transaction_amount >= 2 && data.transaction_amount <= 50
           ? Number(data.transaction_amount.toFixed(2))
           : 2.0;
+      const clientIp =
+        request.headers.get("CF-Connecting-IP") ||
+        (request.headers.get("X-Forwarded-For") || "").split(",")[0].trim() ||
+        "";
       const mpResult = await processDirectMercadoPagoPayment(
         env,
         { ...data, transaction_amount: chargedAmount },
         {
-          description: `Pago referencial · ${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
+          description: `Pago a proveedor · ${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
           external_reference: `bill-${previewBill.id}`,
           idempotencyKey: randomUUID(),
+          item: {
+            id: `bill-${previewBill.id}`,
+            title: previewBill.title,
+            description: `Pago de obligación a ${previewSupplier?.name || "Proveedor"}`,
+          },
+          payerName: user.name,
+          deviceId: data.device_id || "",
+          ipAddress: clientIp,
         },
       );
       if (mpResult.status !== "approved") {
@@ -785,6 +797,10 @@ export async function handleRequest(request, env, ctx = null) {
         data.transaction_amount >= 2 && data.transaction_amount <= 50
           ? Number(data.transaction_amount.toFixed(2))
           : 2.0;
+      const clientIp =
+        request.headers.get("CF-Connecting-IP") ||
+        (request.headers.get("X-Forwarded-For") || "").split(",")[0].trim() ||
+        "";
       let mpResult;
       try {
         mpResult = await processDirectMercadoPagoPayment(
@@ -796,6 +812,7 @@ export async function handleRequest(request, env, ctx = null) {
             issuer_id: savedCard.mp_issuer_id || undefined,
             installments: 1,
             transaction_amount: chargedAmount,
+            device_id: data.device_id || undefined,
             payer: {
               type: "customer",
               id: savedCard.mp_customer_id,
@@ -806,9 +823,17 @@ export async function handleRequest(request, env, ctx = null) {
             },
           },
           {
-            description: `Pago referencial · ${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
+            description: `Pago a proveedor · ${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
             external_reference: `bill-${previewBill.id}`,
             idempotencyKey: randomUUID(),
+            item: {
+              id: `bill-${previewBill.id}`,
+              title: previewBill.title,
+              description: `Pago de obligación a ${previewSupplier?.name || "Proveedor"}`,
+            },
+            payerName: savedCard.holder || user.name,
+            deviceId: data.device_id || "",
+            ipAddress: clientIp,
           },
         );
       } catch (err) {

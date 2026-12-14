@@ -25,11 +25,41 @@ export type MercadoPagoInstance = {
 
 declare global {
   interface Window {
+    MP_DEVICE_SESSION_ID?: string;
     MercadoPago?: new (
       publicKey: string,
       options?: { locale?: string },
     ) => MercadoPagoInstance;
   }
+}
+
+export function loadMercadoPagoDeviceSecurity(): Promise<string> {
+  if (typeof window === "undefined") return Promise.resolve("");
+  if (window.MP_DEVICE_SESSION_ID) {
+    return Promise.resolve(String(window.MP_DEVICE_SESSION_ID));
+  }
+  return new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://www.mercadopago.com/v2/security.js"]',
+    );
+    const done = () => resolve(String(window.MP_DEVICE_SESSION_ID || ""));
+    if (existing) {
+      setTimeout(done, 400);
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://www.mercadopago.com/v2/security.js";
+    script.setAttribute("view", "checkout");
+    script.async = true;
+    script.onload = () => setTimeout(done, 250);
+    script.onerror = () => resolve("");
+    document.head.appendChild(script);
+  });
+}
+
+export function getMercadoPagoDeviceId(): string {
+  if (typeof window === "undefined") return "";
+  return String(window.MP_DEVICE_SESSION_ID || "");
 }
 
 let sdkPromise: Promise<NonNullable<Window["MercadoPago"]>> | null = null;
