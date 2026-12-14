@@ -382,6 +382,9 @@ export async function handleRequest(request, env, ctx = null) {
         .parse(input);
       await mutateState(env.DB, (state) => {
         state.device_subscriptions ||= [];
+        const prev = state.device_subscriptions.find(
+          (x) => x.endpoint === sub.endpoint,
+        );
         state.device_subscriptions = state.device_subscriptions.filter(
           (x) => x.endpoint !== sub.endpoint,
         );
@@ -391,6 +394,10 @@ export async function handleRequest(request, env, ctx = null) {
           endpoint: sub.endpoint,
           keys: sub.keys || null,
           device_label: sub.device_label || "Navegador del dispositivo",
+          last_sent_at: Math.max(
+            Number(prev?.last_sent_at || 0),
+            Number(state.push_last_sent_at || 0),
+          ),
           updated_at: new Date().toISOString(),
         });
         state.device_subscriptions = state.device_subscriptions.slice(0, 50);
@@ -471,19 +478,61 @@ export async function handleRequest(request, env, ctx = null) {
     }
     if (path === "/push/mark-entry" && method === "POST") {
       const clear = Boolean(input?.clear);
+      const isEntry = Boolean(input?.entry);
       const now = Date.now();
-      await mutateState(env.DB, (state) => {
-        state.push_schedule ||= {};
-        if (clear) {
-          delete state.push_schedule[String(user.id)];
-        } else {
-          state.push_schedule[String(user.id)] = {
-            started_at: state.push_schedule[String(user.id)]?.started_at || now,
-            last_sent_at: now,
+      const TEN_MIN = 10 * 60 * 1000;
+      const result = await mutateState(env.DB, (state) => {
+        const currentDate = today();
+        const dueToday = state.bills
+          .filter((b) => activeExpense(state, b))
+          .map((b) => decorate(state, b))
+          .filter(
+            (b) =>
+              b.status !== "Pagado" &&
+              (b.remaining_cents === null || b.remaining_cents > 0) &&
+              b.due_date === currentDate,
+          )
+          .sort((a, b) => a.id - b.id);
+        if (clear || !dueToday.length) {
+          state.push_last_sent_at = 0;
+          state.push_schedule = {};
+          for (const sub of state.device_subscriptions || []) {
+            sub.last_sent_at = 0;
+          }
+          return {
+            ok: true,
+            allowed: false,
+            today: currentDate,
+            due_today: [],
+            interval_minutes: 10,
           };
         }
+        const lastSent = Number(state.push_last_sent_at || 0);
+        // On app entry: allow unless an alert was literally just sent (< 60s ago).
+        // On periodic tick: allow ONLY if >= 10 full minutes have passed.
+        const minGap = isEntry ? 60 * 1000 : TEN_MIN;
+        if (lastSent > 0 && now - lastSent < minGap) {
+          return {
+            ok: true,
+            allowed: false,
+            today: currentDate,
+            due_today: dueToday,
+            interval_minutes: 10,
+          };
+        }
+        state.push_last_sent_at = now;
+        for (const sub of state.device_subscriptions || []) {
+          sub.last_sent_at = now;
+        }
+        return {
+          ok: true,
+          allowed: true,
+          today: currentDate,
+          due_today: dueToday,
+          interval_minutes: 10,
+        };
       });
-      return json({ ok: true, interval_minutes: 10, cleared: clear });
+      return json(result);
     }
     if (path === "/push/background-beacon" && method === "POST") {
       return json({ ok: true, interval_minutes: 10 }, 200);

@@ -191,12 +191,31 @@ export async function clearDueTodayNotifications(): Promise<void> {
   }
 }
 
-export async function markPushEntryNotified(clear = false): Promise<void> {
+export async function claimNotificationSlot(
+  options: { entry?: boolean; clear?: boolean } = {},
+): Promise<{ allowed: boolean; today: string; due_today: Bill[] }> {
   try {
-    await send("/push/mark-entry", { clear });
+    const res = await send<{
+      ok: boolean;
+      allowed: boolean;
+      today: string;
+      due_today: Bill[];
+    }>("/push/mark-entry", {
+      entry: Boolean(options.entry),
+      clear: Boolean(options.clear),
+    });
+    return {
+      allowed: Boolean(res.allowed),
+      today: res.today || "",
+      due_today: Array.isArray(res.due_today) ? res.due_today : [],
+    };
   } catch {
-    // ignore transient network errors
+    return { allowed: false, today: "", due_today: [] };
   }
+}
+
+export async function markPushEntryNotified(clear = false): Promise<void> {
+  await claimNotificationSlot({ clear });
 }
 
 export async function disableDeviceNotifications(): Promise<void> {

@@ -232,7 +232,7 @@ export function buildDueTodayPushPayload(dueTodayBills, date, { uniqueTag = fals
 }
 
 export const PUSH_REMINDER_INTERVAL_MS = 10 * 60 * 1000;
-const CRON_INTERVAL_THRESHOLD_MS = 9 * 60 * 1000 + 45 * 1000;
+const CRON_INTERVAL_THRESHOLD_MS = 10 * 60 * 1000;
 
 export async function dispatchDueTodayPush(
   db,
@@ -277,14 +277,31 @@ export async function dispatchDueTodayPush(
   }
 
   const now = Date.now();
-  const schedule = state.push_schedule || {};
-  const subs = respectInterval
-    ? allSubs.filter((s) => {
-        const entry = schedule[String(s.user_id)];
-        const lastSent = Number(entry?.last_sent_at || 0);
-        return now - lastSent >= CRON_INTERVAL_THRESHOLD_MS;
-      })
-    : allSubs;
+  const globalLastSent = Number(state.push_last_sent_at || 0);
+  if (respectInterval && globalLastSent > 0 && now - globalLastSent < CRON_INTERVAL_THRESHOLD_MS) {
+    return {
+      sent: 0,
+      failed: 0,
+      removed: 0,
+      configured: true,
+      dueTodayCount: dueToday.length,
+      skippedInterval: true,
+    };
+  }
+
+  // Deduplicate by endpoint so one browser never gets two notifications
+  const uniqueByEndpoint = [];
+  const seenEndpoints = new Set();
+  for (const s of allSubs) {
+    if (seenEndpoints.has(s.endpoint)) continue;
+    seenEndpoints.add(s.endpoint);
+    if (respectInterval) {
+      const subLast = Number(s.last_sent_at || 0);
+      if (subLast > 0 && now - subLast < CRON_INTERVAL_THRESHOLD_MS) continue;
+    }
+    uniqueByEndpoint.push(s);
+  }
+  const subs = uniqueByEndpoint;
 
   if (!subs.length) {
     return {
@@ -299,7 +316,7 @@ export async function dispatchDueTodayPush(
 
   const payload = buildDueTodayPushPayload(dueToday, date, { uniqueTag: true });
   const expiredEndpoints = new Set();
-  const notifiedUsers = new Set();
+  const sentEndpoints = new Set();
   let sent = 0;
   let failed = 0;
   let lastError = "";
@@ -308,7 +325,7 @@ export async function dispatchDueTodayPush(
     const r = await sendWebPush(sub, payload, vapid);
     if (r.ok) {
       sent++;
-      notifiedUsers.add(String(sub.user_id));
+      sentEndpoints.add(sub.endpoint);
     } else {
       failed++;
       lastError = r.error || `HTTP ${r.status}`;
@@ -316,7 +333,7 @@ export async function dispatchDueTodayPush(
     }
   }
 
-  if ((expiredEndpoints.size > 0 || (notifiedUsers.size > 0 && !forceTest)) && db) {
+  if ((expiredEndpoints.size > 0 || (sentEndpoints.size > 0 && !forceTest)) && db) {
     const { mutateState } = await import("./cloud-state.mjs");
     const stamp = Date.now();
     await mutateState(db, (s) => {
@@ -325,13 +342,12 @@ export async function dispatchDueTodayPush(
           (x) => !expiredEndpoints.has(x.endpoint),
         );
       }
-      if (notifiedUsers.size > 0 && !forceTest) {
-        s.push_schedule ||= {};
-        for (const uid of notifiedUsers) {
-          s.push_schedule[uid] = {
-            started_at: s.push_schedule[uid]?.started_at || stamp,
-            last_sent_at: stamp,
-          };
+      if (sentEndpoints.size > 0 && !forceTest) {
+        s.push_last_sent_at = stamp;
+        for (const sub of s.device_subscriptions || []) {
+          if (sentEndpoints.has(sub.endpoint)) {
+            sub.last_sent_at = stamp;
+          }
         }
       }
     }).catch(() => {});

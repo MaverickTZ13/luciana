@@ -32,6 +32,7 @@ import {
   syncPushSubscription,
   triggerServerPushTest,
   clearDueTodayNotifications,
+  claimNotificationSlot,
   markPushEntryNotified,
   notifyDueTodayOnDevice,
   getDeviceNotificationState,
@@ -179,47 +180,47 @@ export function App() {
       if (version === requestVersion.current) setError((e as Error).message);
     }
   }, [user, month]);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   const hasDueToday = Boolean(snapshot?.due_today?.length);
   useEffect(() => {
     if (!user || !hasDueToday || deviceNotifState !== "granted") return;
     let active = true;
     const TEN_MINUTES_MS = 10 * 60 * 1000;
-    const fire = async () => {
+    const fire = async (isEntry: boolean) => {
       try {
-        const fresh = await api<{ today: string; due_today: Bill[] }>(
-          "/notifications/due-today",
-        );
+        const slot = await claimNotificationSlot({ entry: isEntry });
         if (!active) return;
-        const unpaidToday = (fresh.due_today || []).filter(
+        const unpaidToday = (slot.due_today || []).filter(
           (b) =>
             b.status !== "Pagado" &&
             (b.remaining_cents === null || b.remaining_cents > 0),
         );
         dueTodayRef.current = {
           bills: unpaidToday,
-          today: fresh.today || "",
+          today: slot.today || "",
         };
-        if (unpaidToday.length) {
-          await notifyDueTodayOnDevice(unpaidToday, fresh.today, {
+        if (!unpaidToday.length) {
+          await clearDueTodayNotifications();
+          void refreshRef.current();
+          return;
+        }
+        if (slot.allowed) {
+          await notifyDueTodayOnDevice(unpaidToday, slot.today, {
             force: true,
           });
-          await markPushEntryNotified(false);
-        } else {
-          await clearDueTodayNotifications();
-          await markPushEntryNotified(true);
-          void refresh();
         }
       } catch {
         // Ignore transient network errors while checking due-today alerts.
       }
     };
-    void fire();
-    const timer = setInterval(() => void fire(), TEN_MINUTES_MS);
+    void fire(true);
+    const timer = setInterval(() => void fire(false), TEN_MINUTES_MS);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [user, hasDueToday, deviceNotifState, refresh]);
+  }, [user?.id, hasDueToday, deviceNotifState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
