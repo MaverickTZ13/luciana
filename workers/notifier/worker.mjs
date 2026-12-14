@@ -5,24 +5,19 @@ export default {
   async scheduled(_controller, env, ctx) {
     ctx.waitUntil(
       (async () => {
-        for (let step = 0; step < 3; step++) {
-          if (step > 0) {
-            await new Promise((resolve) => setTimeout(resolve, 10000));
-          }
-          const { state } = await readState(env.DB);
-          const result = await dispatchDueTodayPush(env.DB, state, env, {
-            onlyUserId: null,
-            forceTest: false,
-          });
-          console.log(
-            JSON.stringify({
-              event: "luciana_cron_push",
-              step,
-              ...result,
-            }),
-          );
-          if (!result.dueTodayCount || result.noSubscriptions) break;
-        }
+        const { state } = await readState(env.DB);
+        const result = await dispatchDueTodayPush(env.DB, state, env, {
+          onlyUserId: null,
+          forceTest: false,
+          respectInterval: true,
+        });
+        console.log(
+          JSON.stringify({
+            event: "luciana_cron_push",
+            interval_minutes: 10,
+            ...result,
+          }),
+        );
       })(),
     );
   },
@@ -33,9 +28,12 @@ export default {
       return Response.json({
         ok: true,
         worker: "luciana-notifier",
+        interval_minutes: 10,
         vapid_configured: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY),
       });
     }
-    return new Response("Luciana Scheduled Push Notifier", { status: 200 });
+    return new Response("Luciana Scheduled Push Notifier (every 10 min)", {
+      status: 200,
+    });
   },
 };

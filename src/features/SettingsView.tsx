@@ -171,8 +171,9 @@ function DeviceNotificationsPanel({
           </h2>
           <p className="muted">
             Recibe una alerta nativa en tu computadora o celular cuando una deuda
-            vence hoy, <strong>incluso con la pestaña y el sistema cerrados</strong>{" "}
-            (vía Web Push + tarea automática diaria en Cloudflare).
+            vence hoy: <strong>al entrar al sistema y cada 10 minutos</strong>,{" "}
+            <strong>esté o no Chrome abierto</strong>. Apenas se paga la deuda,
+            la notificación se detiene automáticamente.
           </p>
         </div>
         <span

@@ -173,6 +173,32 @@ export function triggerCloseTabBackgroundPush(): void {
   }
 }
 
+export async function clearDueTodayNotifications(): Promise<void> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const list = await reg.getNotifications();
+    for (const n of list) {
+      if (!n.tag || n.tag.startsWith("luciana-")) {
+        n.close();
+      }
+    }
+    reg.active?.postMessage({ type: "CLEAR_DUE_NOTIFICATIONS" });
+  } catch {
+    // ignore errors when clearing notifications
+  }
+}
+
+export async function markPushEntryNotified(clear = false): Promise<void> {
+  try {
+    await send("/push/mark-entry", { clear });
+  } catch {
+    // ignore transient network errors
+  }
+}
+
 export async function disableDeviceNotifications(): Promise<void> {
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
     try {
@@ -192,7 +218,7 @@ export async function disableDeviceNotifications(): Promise<void> {
 }
 
 export async function notifyDueTodayOnDevice(
-  bills: Bill[],
+  rawBills: Bill[],
   today: string,
   options: { force?: boolean } = {},
 ): Promise<{ sent: boolean; count: number; reason?: string }> {
@@ -202,7 +228,13 @@ export async function notifyDueTodayOnDevice(
   if (Notification.permission !== "granted") {
     return { sent: false, count: 0, reason: Notification.permission };
   }
+  const bills = rawBills.filter(
+    (b) =>
+      b.status !== "Pagado" &&
+      (b.remaining_cents === null || b.remaining_cents > 0),
+  );
   if (!bills.length) {
+    await clearDueTodayNotifications();
     return { sent: false, count: 0, reason: "empty" };
   }
   const signature = `${today}:${bills.map((b) => b.id).sort((a, b) => a - b).join(",")}`;

@@ -233,7 +233,12 @@ export async function handleRequest(request, env, ctx = null) {
         const dueToday = state.bills
           .filter((b) => activeExpense(state, b))
           .map((b) => decorate(state, b))
-          .filter((b) => b.status !== "Pagado" && b.due_date === currentDate)
+          .filter(
+            (b) =>
+              b.status !== "Pagado" &&
+              (b.remaining_cents === null || b.remaining_cents > 0) &&
+              b.due_date === currentDate,
+          )
           .sort((a, b) => a.id - b.id);
         return json({ today: currentDate, due_today: dueToday });
       }
@@ -464,35 +469,24 @@ export async function handleRequest(request, env, ctx = null) {
       }
       return json({ ok: true, scheduled: false, ...result });
     }
+    if (path === "/push/mark-entry" && method === "POST") {
+      const clear = Boolean(input?.clear);
+      const now = Date.now();
+      await mutateState(env.DB, (state) => {
+        state.push_schedule ||= {};
+        if (clear) {
+          delete state.push_schedule[String(user.id)];
+        } else {
+          state.push_schedule[String(user.id)] = {
+            started_at: state.push_schedule[String(user.id)]?.started_at || now,
+            last_sent_at: now,
+          };
+        }
+      });
+      return json({ ok: true, interval_minutes: 10, cleared: clear });
+    }
     if (path === "/push/background-beacon" && method === "POST") {
-      if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
-        return json({ ok: false, configured: false }, 200);
-      }
-      const { state } = await readState(env.DB);
-      const hasSubs = (state.device_subscriptions || []).some(
-        (s) =>
-          s.user_id === user.id &&
-          s.keys?.p256dh &&
-          s.keys?.auth &&
-          /^https:\/\//.test(s.endpoint || ""),
-      );
-      if (!hasSubs) return json({ ok: false, noSubscriptions: true }, 200);
-      if (ctx?.waitUntil) {
-        ctx.waitUntil(
-          (async () => {
-            for (const waitMs of [10000, 10000]) {
-              await new Promise((resolve) => setTimeout(resolve, waitMs));
-              const { state: latest } = await readState(env.DB);
-              const res = await dispatchDueTodayPush(env.DB, latest, env, {
-                onlyUserId: user.id,
-                forceTest: false,
-              });
-              if (!res.dueTodayCount) break;
-            }
-          })(),
-        );
-      }
-      return json({ ok: true, scheduled: true }, 202);
+      return json({ ok: true, interval_minutes: 10 }, 200);
     }
     if (method === "POST" && path === "/reports/send-email") {
       const req = z

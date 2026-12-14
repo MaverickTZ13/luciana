@@ -688,20 +688,62 @@ function MonthDetailCharts({
 
   const totalCents = bills.reduce((s, b) => s + (b.amount_cents || 0), 0);
   const paidCents = bills.reduce((s, b) => s + (b.paid_cents || 0), 0);
-  const overdueCents = bills
-    .filter((b) => b.status === "Vencido")
-    .reduce((s, b) => s + (b.remaining_cents || 0), 0);
-  const currentPendingCents = bills
-    .filter((b) => b.status !== "Vencido" && b.status !== "Pagado")
-    .reduce((s, b) => s + (b.remaining_cents || 0), 0);
+  const paidCount = bills.filter((b) => b.status === "Pagado").length;
+  const overdueBills = bills.filter((b) => b.status === "Vencido");
+  const overdueCents = overdueBills.reduce(
+    (s, b) => s + (b.remaining_cents || 0),
+    0,
+  );
+  const pendingBills = bills.filter(
+    (b) => b.status !== "Vencido" && b.status !== "Pagado",
+  );
+  const currentPendingCents = pendingBills.reduce(
+    (s, b) => s + (b.remaining_cents || 0),
+    0,
+  );
 
-  const denom = Math.max(totalCents, paidCents + overdueCents + currentPendingCents, 1);
-  const radius = 56;
-  const circumference = 2 * Math.PI * radius;
-  const paidLen = (paidCents / denom) * circumference;
-  const pendingLen = (currentPendingCents / denom) * circumference;
-  const overdueLen = (overdueCents / denom) * circumference;
-  const paidPct = totalCents > 0 ? Math.round((paidCents / totalCents) * 100) : 0;
+  const denom = Math.max(
+    totalCents,
+    paidCents + overdueCents + currentPendingCents,
+    1,
+  );
+  const paidPct = totalCents > 0 ? Math.round((paidCents / denom) * 100) : 0;
+  const pendingPct =
+    totalCents > 0 ? Math.round((currentPendingCents / denom) * 100) : 0;
+  const overduePct =
+    totalCents > 0 ? Math.round((overdueCents / denom) * 100) : 0;
+  const maxStatusCents = Math.max(
+    paidCents,
+    currentPendingCents,
+    overdueCents,
+    1,
+  );
+  const statusBars = [
+    {
+      key: "paid",
+      label: "Pagado",
+      cents: paidCents,
+      pct: paidPct,
+      count: paidCount,
+      tone: "paid",
+    },
+    {
+      key: "pending",
+      label: "Pendiente",
+      cents: currentPendingCents,
+      pct: pendingPct,
+      count: pendingBills.length,
+      tone: "pending",
+    },
+    {
+      key: "overdue",
+      label: "Vencido",
+      cents: overdueCents,
+      pct: overduePct,
+      count: overdueBills.length,
+      tone: "overdue",
+    },
+  ];
 
   return (
     <div className="month-detail-charts-grid">
@@ -833,69 +875,38 @@ function MonthDetailCharts({
         </div>
       </div>
 
-      <div className="month-donut-card">
-        <h3>Estado del mes</h3>
-        <div className="donut-wrap">
-          <svg
-            viewBox="0 0 150 150"
-            className="donut-svg"
-            role="img"
-            aria-label={`Estado de ${monthLabel}: ${paidPct}% pagado`}
-          >
-            <circle
-              cx="75"
-              cy="75"
-              r={radius}
-              fill="none"
-              stroke="#edf2ef"
-              strokeWidth="18"
-            />
-            {paidLen > 0 ? (
-              <circle
-                cx="75"
-                cy="75"
-                r={radius}
-                fill="none"
-                stroke="#087c5a"
-                strokeWidth="18"
-                strokeDasharray={`${paidLen} ${circumference}`}
-                strokeDashoffset={0}
-                transform="rotate(-90 75 75)"
-              />
-            ) : null}
-            {pendingLen > 0 ? (
-              <circle
-                cx="75"
-                cy="75"
-                r={radius}
-                fill="none"
-                stroke="#d9822b"
-                strokeWidth="18"
-                strokeDasharray={`${pendingLen} ${circumference}`}
-                strokeDashoffset={-paidLen}
-                transform="rotate(-90 75 75)"
-              />
-            ) : null}
-            {overdueLen > 0 ? (
-              <circle
-                cx="75"
-                cy="75"
-                r={radius}
-                fill="none"
-                stroke="#b9443c"
-                strokeWidth="18"
-                strokeDasharray={`${overdueLen} ${circumference}`}
-                strokeDashoffset={-(paidLen + pendingLen)}
-                transform="rotate(-90 75 75)"
-              />
-            ) : null}
-            <text x="75" y="71" textAnchor="middle" className="donut-pct">
-              {paidPct}%
-            </text>
-            <text x="75" y="89" textAnchor="middle" className="donut-sub">
-              pagado
-            </text>
-          </svg>
+      <div className="month-donut-card month-status-bars-card">
+        <div className="month-status-bars-head">
+          <h3>Estado del mes</h3>
+          <span className="badge green">{paidPct}% pagado</span>
+        </div>
+        <div
+          className="status-vbars"
+          role="img"
+          aria-label={`Gráfico de barras de estado de ${monthLabel}: Pagado ${money(paidCents)}, Pendiente ${money(currentPendingCents)}, Vencido ${money(overdueCents)}`}
+        >
+          {statusBars.map((bar) => {
+            const heightPct =
+              bar.cents > 0
+                ? Math.max(10, Math.round((bar.cents / maxStatusCents) * 100))
+                : 3;
+            return (
+              <div key={bar.key} className="status-vbar-col">
+                <span className="status-vbar-val">{money(bar.cents)}</span>
+                <div className="status-vbar-track">
+                  <div
+                    className={`status-vbar-fill ${bar.tone}`}
+                    style={{ height: `${heightPct}%` }}
+                    title={`${bar.label}: ${money(bar.cents)} (${bar.pct}%)`}
+                  />
+                </div>
+                <strong className="status-vbar-label">{bar.label}</strong>
+                <small className="status-vbar-sub">
+                  {bar.pct}% · {bar.count} {bar.count === 1 ? "deuda" : "deudas"}
+                </small>
+              </div>
+            );
+          })}
         </div>
         <dl className="donut-stats">
           <div>

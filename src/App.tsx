@@ -31,7 +31,8 @@ import {
   enableDeviceNotifications,
   syncPushSubscription,
   triggerServerPushTest,
-  triggerCloseTabBackgroundPush,
+  clearDueTodayNotifications,
+  markPushEntryNotified,
   notifyDueTodayOnDevice,
   getDeviceNotificationState,
   type DeviceNotificationState,
@@ -118,11 +119,20 @@ export function App() {
     today: "",
   });
   useEffect(() => {
+    const unpaidToday = (snapshot?.due_today || []).filter(
+      (b) =>
+        b.status !== "Pagado" &&
+        (b.remaining_cents === null || b.remaining_cents > 0),
+    );
     dueTodayRef.current = {
-      bills: snapshot?.due_today || [],
+      bills: unpaidToday,
       today: snapshot?.today || "",
     };
-  }, [snapshot]);
+    if (snapshot && unpaidToday.length === 0) {
+      void clearDueTodayNotifications();
+      if (user) void markPushEntryNotified(true);
+    }
+  }, [snapshot, user]);
   const handleEnableDeviceNotifications = useCallback(async () => {
     const result = await enableDeviceNotifications();
     setDeviceNotifState(result.permission);
@@ -173,39 +183,41 @@ export function App() {
   useEffect(() => {
     if (!user || !hasDueToday || deviceNotifState !== "granted") return;
     let active = true;
+    const TEN_MINUTES_MS = 10 * 60 * 1000;
     const fire = async () => {
       try {
         const fresh = await api<{ today: string; due_today: Bill[] }>(
           "/notifications/due-today",
         );
         if (!active) return;
+        const unpaidToday = (fresh.due_today || []).filter(
+          (b) =>
+            b.status !== "Pagado" &&
+            (b.remaining_cents === null || b.remaining_cents > 0),
+        );
         dueTodayRef.current = {
-          bills: fresh.due_today || [],
+          bills: unpaidToday,
           today: fresh.today || "",
         };
-        if (fresh.due_today?.length) {
-          await notifyDueTodayOnDevice(fresh.due_today, fresh.today, {
+        if (unpaidToday.length) {
+          await notifyDueTodayOnDevice(unpaidToday, fresh.today, {
             force: true,
           });
+          await markPushEntryNotified(false);
         } else {
+          await clearDueTodayNotifications();
+          await markPushEntryNotified(true);
           void refresh();
         }
       } catch {
-        // Ignore transient network errors while polling due-today alerts.
+        // Ignore transient network errors while checking due-today alerts.
       }
     };
     void fire();
-    const timer = setInterval(() => void fire(), 10000);
-    const onClose = () => {
-      if (dueTodayRef.current.bills.length) {
-        triggerCloseTabBackgroundPush();
-      }
-    };
-    window.addEventListener("pagehide", onClose);
+    const timer = setInterval(() => void fire(), TEN_MINUTES_MS);
     return () => {
       active = false;
       clearInterval(timer);
-      window.removeEventListener("pagehide", onClose);
     };
   }, [user, hasDueToday, deviceNotifState, refresh]);
   useEffect(() => {

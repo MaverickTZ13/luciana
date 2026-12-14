@@ -44,11 +44,22 @@ async function showBillNotifications(bills, today) {
   );
 }
 
+async function clearDueNotifications() {
+  const list = await self.registration.getNotifications();
+  for (const n of list) {
+    if (!n.tag || n.tag.startsWith("luciana-")) {
+      n.close();
+    }
+  }
+}
+
 self.addEventListener("message", (event) => {
   const payload = event.data;
   if (!payload || typeof payload !== "object") return;
   if (payload.type === "SHOW_DUE_NOTIFICATIONS") {
     event.waitUntil(showBillNotifications(payload.bills || [], payload.today || ""));
+  } else if (payload.type === "CLEAR_DUE_NOTIFICATIONS") {
+    event.waitUntil(clearDueNotifications());
   }
 });
 

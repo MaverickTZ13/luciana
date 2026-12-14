@@ -231,7 +231,15 @@ export function buildDueTodayPushPayload(dueTodayBills, date, { uniqueTag = fals
   };
 }
 
-export async function dispatchDueTodayPush(db, state, env, { onlyUserId = null, forceTest = false } = {}) {
+export const PUSH_REMINDER_INTERVAL_MS = 10 * 60 * 1000;
+const CRON_INTERVAL_THRESHOLD_MS = 9 * 60 * 1000 + 45 * 1000;
+
+export async function dispatchDueTodayPush(
+  db,
+  state,
+  env,
+  { onlyUserId = null, forceTest = false, respectInterval = false } = {},
+) {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
     return { sent: 0, failed: 0, removed: 0, configured: false };
   }
@@ -240,14 +248,14 @@ export async function dispatchDueTodayPush(db, state, env, { onlyUserId = null, 
     privateKeyJwk: env.VAPID_PRIVATE_KEY,
     subject: env.VAPID_SUBJECT || "mailto:admin@luciana.local",
   };
-  const subs = (state.device_subscriptions || []).filter(
+  const allSubs = (state.device_subscriptions || []).filter(
     (s) =>
       s.keys?.p256dh &&
       s.keys?.auth &&
       /^https:\/\//.test(s.endpoint || "") &&
       (onlyUserId == null || s.user_id === onlyUserId),
   );
-  if (!subs.length) {
+  if (!allSubs.length) {
     return { sent: 0, failed: 0, removed: 0, configured: true, noSubscriptions: true };
   }
   const { activeExpense } = await import("./expenses.mjs");
@@ -257,34 +265,75 @@ export async function dispatchDueTodayPush(db, state, env, { onlyUserId = null, 
   const dueToday = state.bills
     .filter((b) => activeExpense(state, b))
     .map((b) => decorate(state, b))
-    .filter((b) => b.status !== "Pagado" && b.due_date === date);
+    .filter(
+      (b) =>
+        b.status !== "Pagado" &&
+        (b.remaining_cents === null || b.remaining_cents > 0) &&
+        b.due_date === date,
+    );
 
   if (!dueToday.length && !forceTest) {
     return { sent: 0, failed: 0, removed: 0, configured: true, dueTodayCount: 0 };
   }
 
+  const now = Date.now();
+  const schedule = state.push_schedule || {};
+  const subs = respectInterval
+    ? allSubs.filter((s) => {
+        const entry = schedule[String(s.user_id)];
+        const lastSent = Number(entry?.last_sent_at || 0);
+        return now - lastSent >= CRON_INTERVAL_THRESHOLD_MS;
+      })
+    : allSubs;
+
+  if (!subs.length) {
+    return {
+      sent: 0,
+      failed: 0,
+      removed: 0,
+      configured: true,
+      dueTodayCount: dueToday.length,
+      skippedInterval: true,
+    };
+  }
+
   const payload = buildDueTodayPushPayload(dueToday, date, { uniqueTag: true });
   const expiredEndpoints = new Set();
+  const notifiedUsers = new Set();
   let sent = 0;
   let failed = 0;
   let lastError = "";
 
   for (const sub of subs) {
     const r = await sendWebPush(sub, payload, vapid);
-    if (r.ok) sent++;
-    else {
+    if (r.ok) {
+      sent++;
+      notifiedUsers.add(String(sub.user_id));
+    } else {
       failed++;
       lastError = r.error || `HTTP ${r.status}`;
       if (r.expired) expiredEndpoints.add(sub.endpoint);
     }
   }
 
-  if (expiredEndpoints.size > 0 && db) {
+  if ((expiredEndpoints.size > 0 || (notifiedUsers.size > 0 && !forceTest)) && db) {
     const { mutateState } = await import("./cloud-state.mjs");
+    const stamp = Date.now();
     await mutateState(db, (s) => {
-      s.device_subscriptions = (s.device_subscriptions || []).filter(
-        (x) => !expiredEndpoints.has(x.endpoint),
-      );
+      if (expiredEndpoints.size > 0) {
+        s.device_subscriptions = (s.device_subscriptions || []).filter(
+          (x) => !expiredEndpoints.has(x.endpoint),
+        );
+      }
+      if (notifiedUsers.size > 0 && !forceTest) {
+        s.push_schedule ||= {};
+        for (const uid of notifiedUsers) {
+          s.push_schedule[uid] = {
+            started_at: s.push_schedule[uid]?.started_at || stamp,
+            last_sent_at: stamp,
+          };
+        }
+      }
     }).catch(() => {});
   }
 
