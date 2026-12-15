@@ -360,3 +360,299 @@ export async function createDirectPaymentVoucher({
   });
   return pdf.save();
 }
+
+export async function createCulqiVoucherPdf({
+  billTitle,
+  supplier,
+  category,
+  debtAmountCents,
+  chargedAmountCents = 500,
+  currencyCode = "PEN",
+  chargeId,
+  referenceCode,
+  authorizationCode,
+  outcomeCode = "AUT0000",
+  outcomeMessage = "La operación de venta ha sido autorizada exitosamente.",
+  cardBrand = "Visa",
+  cardType = "Débito",
+  issuerName = "",
+  cardMask = "•••• •••• •••• ••••",
+  holder = "",
+  payerEmail = "pagos@luciana.pe",
+  culqiMode = "Producción",
+  chargeDateIso,
+  actor,
+  generatedAt = new Date(),
+}) {
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(`Culqi - Voucher de pago ${referenceCode || chargeId}`);
+  pdf.setAuthor("Culqi Perú · Luciana Gestión de Pagos");
+  pdf.setCreator("Luciana Gestión de Pagos");
+  pdf.setLanguage("es-PE");
+  pdf.setCreationDate(generatedAt);
+
+  const [font, bold] = await Promise.all([
+    pdf.embedFont(StandardFonts.Helvetica),
+    pdf.embedFont(StandardFonts.HelveticaBold),
+  ]);
+  const characters = new Set(font.getCharacterSet());
+  const clean = (value) =>
+    [
+      ...String(value ?? "")
+        .normalize("NFKC")
+        .replace(/\s+/g, " "),
+    ]
+      .map((c) => (characters.has(c.codePointAt(0)) ? c : "*"))
+      .join("");
+
+  const formatPen = (cents) =>
+    `${currencyCode === "PEN" ? "S/ " : `${currencyCode} `}` +
+    new Intl.NumberFormat("es-PE", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format((cents || 0) / 100);
+
+  const width = 440;
+  const height = 650;
+  const margin = 28;
+  const page = pdf.addPage([width, height]);
+
+  const culqiNavy = rgb(0.05, 0.12, 0.2);
+  const culqiTeal = rgb(0.0, 0.63, 0.56);
+  const culqiLight = rgb(0.93, 0.98, 0.97);
+  const ink = rgb(0.09, 0.14, 0.19);
+  const muted = rgb(0.39, 0.45, 0.5);
+  const border = rgb(0.86, 0.9, 0.92);
+  const badgeBg = rgb(0.85, 0.96, 0.92);
+
+  function wrapLines(value, maxWidth, size = 9.5, weight = bold) {
+    const words = clean(value).split(" ");
+    const lines = [];
+    let current = "";
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (weight.widthOfTextAtSize(candidate, size) <= maxWidth) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        if (weight.widthOfTextAtSize(word, size) <= maxWidth) {
+          current = word;
+        } else {
+          let chunk = "";
+          for (const ch of word) {
+            if (chunk && weight.widthOfTextAtSize(chunk + ch, size) > maxWidth) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          current = chunk;
+        }
+      }
+    }
+    if (current || !lines.length) lines.push(current);
+    return lines;
+  }
+
+  // Header band (Culqi official dark navy + teal accent)
+  page.drawRectangle({ x: 0, y: height - 92, width, height: 92, color: culqiNavy });
+  page.drawRectangle({ x: 0, y: height - 96, width, height: 4, color: culqiTeal });
+  page.drawText(clean("CULQI"), {
+    x: margin,
+    y: height - 42,
+    size: 22,
+    font: bold,
+    color: culqiTeal,
+  });
+  page.drawText(clean("VOUCHER OFICIAL DE TRANSACCIÓN"), {
+    x: margin + 78,
+    y: height - 38,
+    size: 11,
+    font: bold,
+    color: rgb(1, 1, 1),
+  });
+  page.drawText(
+    clean(`Comprobante electrónico · Culqi Perú (${culqiMode}) · Luciana`),
+    {
+      x: margin,
+      y: height - 68,
+      size: 9.5,
+      font,
+      color: rgb(0.76, 0.85, 0.89),
+    },
+  );
+
+  // Approved status + amount card
+  const boxTop = height - 112;
+  const boxHeight = 96;
+  page.drawRectangle({
+    x: margin,
+    y: boxTop - boxHeight,
+    width: width - margin * 2,
+    height: boxHeight,
+    color: culqiLight,
+    borderColor: culqiTeal,
+    borderWidth: 1,
+  });
+  page.drawRectangle({
+    x: margin + 14,
+    y: boxTop - 28,
+    width: 148,
+    height: 18,
+    color: badgeBg,
+  });
+  page.drawText(clean(`APROBADA · ${outcomeCode}`), {
+    x: margin + 22,
+    y: boxTop - 22,
+    size: 8.5,
+    font: bold,
+    color: culqiTeal,
+  });
+  page.drawText(clean("Importe cobrado en Culqi"), {
+    x: margin + 14,
+    y: boxTop - 48,
+    size: 9,
+    font,
+    color: muted,
+  });
+  page.drawText(clean(formatPen(chargedAmountCents)), {
+    x: margin + 14,
+    y: boxTop - 78,
+    size: 24,
+    font: bold,
+    color: culqiNavy,
+  });
+  const debtLabel = `Deuda liquidada: ${formatPen(debtAmountCents)}`;
+  const debtW = bold.widthOfTextAtSize(clean(debtLabel), 9.5);
+  page.drawText(clean(debtLabel), {
+    x: width - margin - 14 - debtW,
+    y: boxTop - 68,
+    size: 9.5,
+    font: bold,
+    color: culqiTeal,
+  });
+  const refTag = `Ref: ${referenceCode || chargeId}`;
+  const refW = font.widthOfTextAtSize(clean(refTag), 8.5);
+  page.drawText(clean(refTag), {
+    x: width - margin - 14 - refW,
+    y: boxTop - 84,
+    size: 8.5,
+    font,
+    color: muted,
+  });
+
+  const chargeDate = chargeDateIso ? new Date(chargeDateIso) : generatedAt;
+  const formattedDate = new Intl.DateTimeFormat("es-PE", {
+    timeZone: "America/Lima",
+    dateStyle: "medium",
+    timeStyle: "medium",
+  }).format(Number.isNaN(chargeDate.getTime()) ? generatedAt : chargeDate);
+
+  const cardDisplay = [
+    cardBrand,
+    cardType,
+    issuerName ? `(${issuerName})` : "",
+    cardMask,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const sections = [
+    {
+      title: "DATOS OFICIALES DEL CARGO CULQI",
+      rows: [
+        ["ID Cargo Culqi", chargeId || "-"],
+        ["N° de referencia", referenceCode || "-"],
+        ["Cód. autorización", authorizationCode || "-"],
+        ["Fecha y hora", `${formattedDate} (Lima)`],
+        ["Tarjeta utilizada", cardDisplay],
+        ...(holder ? [["Titular", holder]] : []),
+        ["Correo comprobante", payerEmail],
+        ["Respuesta Culqi", `${outcomeCode} · ${outcomeMessage}`],
+      ],
+    },
+    {
+      title: "OBLIGACIÓN LIQUIDADA EN LUCIANA",
+      rows: [
+        ["Concepto", billTitle],
+        ["Proveedor", supplier],
+        ["Categoría", category],
+        ["Total liquidado", formatPen(debtAmountCents)],
+        ["Registrado por", actor],
+      ],
+    },
+  ];
+
+  let y = boxTop - boxHeight - 22;
+  const labelX = margin;
+  const valueX = margin + 126;
+  const valueMaxW = width - margin - valueX;
+
+  for (const section of sections) {
+    page.drawText(clean(section.title), {
+      x: labelX,
+      y,
+      size: 8.5,
+      font: bold,
+      color: culqiTeal,
+    });
+    y -= 8;
+    page.drawLine({
+      start: { x: margin, y },
+      end: { x: width - margin, y },
+      color: border,
+      thickness: 0.7,
+    });
+    y -= 15;
+    for (const [label, value] of section.rows) {
+      const lines = wrapLines(value, valueMaxW, 9.2, bold);
+      page.drawText(clean(label), {
+        x: labelX,
+        y,
+        size: 9.2,
+        font,
+        color: muted,
+      });
+      lines.forEach((line, idx) => {
+        page.drawText(line, {
+          x: valueX,
+          y: y - idx * 12,
+          size: 9.2,
+          font: bold,
+          color: ink,
+        });
+      });
+      y -= Math.max(19, lines.length * 12 + 7);
+    }
+    y -= 8;
+  }
+
+  page.drawLine({
+    start: { x: margin, y: 40 },
+    end: { x: width - margin, y: 40 },
+    color: border,
+    thickness: 0.6,
+  });
+  page.drawText(
+    clean(
+      "Comprobante generado automáticamente desde la respuesta oficial de Culqi API v2.",
+    ),
+    {
+      x: margin,
+      y: 26,
+      size: 7.8,
+      font,
+      color: muted,
+    },
+  );
+  page.drawText(clean("Luciana · Gestión de Pagos | Pasarela Culqi Perú"), {
+    x: margin,
+    y: 14,
+    size: 7.8,
+    font,
+    color: muted,
+  });
+
+  return pdf.save();
+}

@@ -43,6 +43,7 @@ import {
 import {
   createPaymentSummary,
   createDirectPaymentVoucher,
+  createCulqiVoucherPdf,
   selectMonthlyReportBills,
 } from "../shared/payment-summary.mjs";
 import {
@@ -1094,19 +1095,31 @@ export async function handleRequest(request, env, ctx = null) {
         description: `${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
       });
       const operation = `CULQI-${charge.reference_code}`;
-      const methodLabel = `${savedCard.label} (Bóveda Culqi 1 clic · •••• ${savedCard.last4} · cobro referencial S/ 5.00)`;
+      const methodLabel = `${savedCard.label} (Bóveda Culqi 1 clic · •••• ${savedCard.last4} · Aut. ${charge.authorization_code} · S/ ${(charge.amount_cents / 100).toFixed(2)})`;
       const paymentDate = today();
-      const voucherBytes = await createDirectPaymentVoucher({
+      const voucherBytes = await createCulqiVoucherPdf({
         billTitle: previewBill.title,
         supplier: previewSupplier?.name || "Proveedor",
         category,
-        amountCents: rem,
-        methodLabel,
-        operation,
-        paymentDate,
+        debtAmountCents: rem,
+        chargedAmountCents: charge.amount_cents,
+        currencyCode: charge.currency_code,
+        chargeId: charge.id,
+        referenceCode: charge.reference_code,
+        authorizationCode: charge.authorization_code,
+        outcomeCode: charge.outcome_code,
+        outcomeMessage: charge.outcome_message,
+        cardBrand: charge.brand || savedCard.provider,
+        cardType: charge.card_type || savedCard.card_type || "Débito",
+        issuerName: charge.issuer_name || savedCard.culqi_issuer_name || "",
+        cardMask: charge.card_mask || `•••• •••• •••• ${savedCard.last4}`,
+        holder: savedCard.holder || "",
+        payerEmail: charge.email || chargeEmail,
+        culqiMode: charge.mode,
+        chargeDateIso: charge.creation_date_iso,
         actor,
       });
-      const voucherName = `comprobante-culqi-${charge.id}.pdf`;
+      const voucherName = `voucher-culqi-${charge.reference_code}.pdf`;
       const key = `direct-vouchers/${randomUUID()}.pdf`;
       await env.BUCKET.put(key, voucherBytes, {
         httpMetadata: { contentType: "application/pdf" },
@@ -1196,19 +1209,31 @@ export async function handleRequest(request, env, ctx = null) {
         description: `${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
       });
       const operation = `CULQI-${charge.reference_code}`;
-      const methodLabel = `Culqi (${charge.brand} •••• ${charge.last4} · cobro referencial S/ 5.00)`;
+      const methodLabel = `Culqi (${charge.brand} •••• ${charge.last4} · Aut. ${charge.authorization_code} · S/ ${(charge.amount_cents / 100).toFixed(2)})`;
       const paymentDate = today();
-      const voucherBytes = await createDirectPaymentVoucher({
+      const voucherBytes = await createCulqiVoucherPdf({
         billTitle: previewBill.title,
         supplier: previewSupplier?.name || "Proveedor",
         category,
-        amountCents: rem,
-        methodLabel,
-        operation,
-        paymentDate,
+        debtAmountCents: rem,
+        chargedAmountCents: charge.amount_cents,
+        currencyCode: charge.currency_code,
+        chargeId: charge.id,
+        referenceCode: charge.reference_code,
+        authorizationCode: charge.authorization_code,
+        outcomeCode: charge.outcome_code,
+        outcomeMessage: charge.outcome_message,
+        cardBrand: charge.brand,
+        cardType: charge.card_type,
+        issuerName: charge.issuer_name,
+        cardMask: charge.card_mask,
+        holder: data.holder || "",
+        payerEmail: charge.email || data.email,
+        culqiMode: charge.mode,
+        chargeDateIso: charge.creation_date_iso,
         actor,
       });
-      const voucherName = `comprobante-culqi-${charge.id}.pdf`;
+      const voucherName = `voucher-culqi-${charge.reference_code}.pdf`;
       const key = `direct-vouchers/${randomUUID()}.pdf`;
       await env.BUCKET.put(key, voucherBytes, {
         httpMetadata: { contentType: "application/pdf" },

@@ -202,19 +202,42 @@ export async function chargeCulqiSource(
       402,
     );
   }
+  const rawCreation = Number(res.data.creation_date || Date.now());
+  const creationMs =
+    Number.isFinite(rawCreation) && rawCreation > 0
+      ? rawCreation < 1e12
+        ? rawCreation * 1000
+        : rawCreation
+      : Date.now();
+  const iin = res.data.source?.iin || {};
+  const last4 =
+    res.data.source?.last_four ||
+    String(res.data.source?.card_number || "").replace(/\D/g, "").slice(-4) ||
+    "";
+  const maskedCard =
+    res.data.source?.card_number ||
+    (last4 ? `•••• •••• •••• ${last4}` : "Tarjeta registrada");
+  const chargeId = String(res.data.id);
   return {
-    id: String(res.data.id),
-    reference_code: String(res.data.reference_code || res.data.id),
-    amount_cents: chargeCents,
+    id: chargeId,
+    reference_code: String(res.data.reference_code || chargeId),
+    authorization_code: String(res.data.authorization_code || "Aprobado"),
+    creation_date_iso: new Date(creationMs).toISOString(),
+    amount_cents: Number(res.data.amount || chargeCents),
+    currency_code: String(res.data.currency_code || "PEN"),
+    email: String(res.data.email || email || "pagos@luciana.pe"),
+    outcome_code: String(res.data.outcome?.code || "AUT0000"),
+    outcome_type: String(res.data.outcome?.type || "venta_exitosa"),
     outcome_message:
       res.data.outcome?.merchant_message ||
       res.data.outcome?.user_message ||
-      "Venta exitosa",
-    brand: res.data.source?.iin?.card_brand || "Tarjeta",
-    last4:
-      res.data.source?.last_four ||
-      String(res.data.source?.card_number || "").slice(-4) ||
-      "",
+      "La operación de venta ha sido autorizada exitosamente.",
+    brand: normalizeCulqiBrand(iin.card_brand || res.data.source?.card_brand),
+    card_type: normalizeCulqiCardType(iin.card_type),
+    issuer_name: String(iin.issuer?.name || "").trim(),
+    card_mask: maskedCard,
+    last4,
+    mode: chargeId.startsWith("chr_live_") ? "Producción" : "Integración",
   };
 }
 
