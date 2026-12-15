@@ -13,14 +13,26 @@ export function summaryTotals(bills) {
   );
 }
 
+export function selectMonthlyReportBills(bills, month) {
+  return bills
+    .filter(
+      (b) =>
+        b.month === month || (b.month < month && b.status !== "Pagado"),
+    )
+    .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
+}
+
 export async function createPaymentSummary(
   bills,
   month,
   generatedAt = new Date(),
 ) {
-  const rows = bills
-    .filter((b) => b.month === month)
-    .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
+  const rows = selectMonthlyReportBills(bills, month);
+  const paidCount = rows.filter((b) => b.status === "Pagado").length;
+  const prevUnpaidCount = rows.filter(
+    (b) => b.month < month && b.status !== "Pagado",
+  ).length;
+  const unpaidMonthCount = rows.length - paidCount - prevUnpaidCount;
   const totals = summaryTotals(rows),
     pdf = await PDFDocument.create();
   pdf.setTitle(`Luciana - Resumen de pagos ${month}`);
@@ -98,7 +110,7 @@ export async function createPaymentSummary(
     text("Gestión de pagos", margin + 68, 29, 9, font, muted);
     text("Resumen mensual de pagos", margin, 55, 22, bold);
     text(
-      `Periodo ${month} | ${rows.length} obligaciones | ${totals.overdue} vencidas`,
+      `Periodo ${month} | ${rows.length} obligaciones: ${paidCount} pagadas, ${unpaidMonthCount} sin pagar del mes, ${prevUnpaidCount} de meses anteriores`,
       margin,
       88,
       10,
@@ -127,7 +139,7 @@ export async function createPaymentSummary(
       text(
         totals.undefined
           ? `${totals.undefined} importes por definir, excluidos de los totales.`
-          : "Importes del periodo, incluidas las cuotas de préstamos. El capital no se suma de nuevo.",
+          : "Incluye deudas pagadas y no pagadas del mes actual más deudas vencidas/sin pagar de meses anteriores.",
         margin,
         185,
         9,
@@ -168,8 +180,12 @@ export async function createPaymentSummary(
     );
   }
   for (const [index, b] of rows.entries()) {
+    const supplierLine =
+      b.month < month
+        ? `${b.supplier} · Mes anterior (${b.month})`
+        : b.supplier;
     const names = wrap(b.title, columns[0] - 16, 10, bold),
-      entities = wrap(b.supplier, columns[0] - 16);
+      entities = wrap(supplierLine, columns[0] - 16);
     const rowHeight = Math.max(45, (names.length + entities.length) * 13 + 16);
     if (y + rowHeight > height - 51) newPage(false);
     if (index % 2 === 0)

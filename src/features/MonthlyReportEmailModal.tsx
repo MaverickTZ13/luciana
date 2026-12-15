@@ -30,9 +30,14 @@ export function MonthlyReportEmailModal({
     sender: string;
   } | null>(null);
 
-  const monthBills = bills.filter((b) => b.month === month);
-  const paidCount = monthBills.filter((b) => b.status === "Pagado").length;
-  const unpaidCount = monthBills.length - paidCount;
+  const reportBills = bills.filter(
+    (b) => b.month === month || (b.month < month && b.status !== "Pagado"),
+  );
+  const paidCount = reportBills.filter((b) => b.status === "Pagado").length;
+  const prevUnpaidCount = reportBills.filter(
+    (b) => b.month < month && b.status !== "Pagado",
+  ).length;
+  const unpaidMonthCount = reportBills.length - paidCount - prevUnpaidCount;
 
   useEffect(() => {
     let active = true;
@@ -78,7 +83,7 @@ export function MonthlyReportEmailModal({
     setError("");
     try {
       const { downloadPaymentSummary } = await import("../lib/payment-summary");
-      await downloadPaymentSummary(monthBills, month);
+      await downloadPaymentSummary(reportBills, month);
     } catch (err) {
       setError((err as Error).message || "No se pudo descargar el PDF.");
     } finally {
@@ -95,12 +100,12 @@ export function MonthlyReportEmailModal({
     >
       <div className="form-body">
         <div className="notice">
-          <strong>Incluye las deudas ya pagadas del mes</strong>
+          <strong>Incluye pagadas y no pagadas del mes + vencidas de otros meses</strong>
           <p>
-            En la lista principal solo se muestran deudas pendientes y de meses
-            anteriores sin pagar. Este reporte PDF incluye el detalle completo de{" "}
-            <strong>{month}</strong>: <b>{paidCount}</b> pagadas y{" "}
-            <b>{unpaidCount}</b> pendientes/vencidas ({monthBills.length} en total).
+            Este reporte PDF correspondiente a <strong>{month}</strong> incluye:{" "}
+            <b>{paidCount}</b> pagadas del mes, <b>{unpaidMonthCount}</b> no
+            pagadas del mes y <b>{prevUnpaidCount}</b> vencidas/sin pagar de
+            meses anteriores ({reportBills.length} obligaciones en total).
           </p>
           {providerStatus ? (
             <small>

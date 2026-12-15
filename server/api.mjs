@@ -43,6 +43,7 @@ import {
 import {
   createPaymentSummary,
   createDirectPaymentVoucher,
+  selectMonthlyReportBills,
 } from "../shared/payment-summary.mjs";
 import {
   getEmailProviderStatus,
@@ -545,10 +546,12 @@ export async function handleRequest(request, env, ctx = null) {
         })
         .parse(input);
       const { state } = await readState(env.DB);
-      const monthBills = state.bills
-        .filter((b) => activeExpense(state, b) && b.month === req.month)
-        .map((b) => decorate(state, b))
-        .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
+      const monthBills = selectMonthlyReportBills(
+        state.bills
+          .filter((b) => activeExpense(state, b))
+          .map((b) => decorate(state, b)),
+        req.month,
+      );
       const pdfBytes = await createPaymentSummary(monthBills, req.month);
       const filename = `luciana-reporte-mensual-${req.month}.pdf`;
       const key = `reports/${randomUUID()}.pdf`;
@@ -556,6 +559,10 @@ export async function handleRequest(request, env, ctx = null) {
         httpMetadata: { contentType: "application/pdf" },
       });
       const paidCount = monthBills.filter((b) => b.status === "Pagado").length;
+      const prevUnpaidCount = monthBills.filter(
+        (b) => b.month < req.month && b.status !== "Pagado",
+      ).length;
+      const unpaidMonthCount = monthBills.length - paidCount - prevUnpaidCount;
       const unpaidCount = monthBills.length - paidCount;
       let deliveryMode = "local_simulated";
       let statusLabel = "Archivado (sin API de correo configurada)";
@@ -569,6 +576,8 @@ export async function handleRequest(request, env, ctx = null) {
           totalCount: monthBills.length,
           paidCount,
           unpaidCount,
+          unpaidMonthCount,
+          prevUnpaidCount,
         });
         deliveryMode = sent.deliveryMode;
         statusLabel = sent.statusLabel;

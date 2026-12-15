@@ -128,10 +128,7 @@ export function BillTable({
                 try {
                   const { downloadPaymentSummary } =
                     await import("../lib/payment-summary");
-                  await downloadPaymentSummary(
-                    available.filter((b) => b.month === month),
-                    month,
-                  );
+                  await downloadPaymentSummary(available, month);
                 } catch (e) {
                   setExportError(
                     (e as Error).message || "No se pudo generar el PDF.",

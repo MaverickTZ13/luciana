@@ -149,7 +149,7 @@ export function Reports({
     setDownloadingPdf(true);
     try {
       const { downloadPaymentSummary } = await import("../lib/payment-summary");
-      await downloadPaymentSummary(entry.bills, entry.month);
+      await downloadPaymentSummary(data.all_bills, entry.month);
     } catch (e) {
       notify((e as Error).message || "No se pudo descargar el PDF.");
     } finally {
@@ -624,10 +624,7 @@ export function Reports({
       {emailModalMonth ? (
         <MonthlyReportEmailModal
           month={emailModalMonth}
-          bills={
-            visible.months.find((m) => m.month === emailModalMonth)?.bills ||
-            data.all_bills
-          }
+          bills={data.all_bills}
           defaultEmail={user.email}
           onClose={() => setEmailModalMonth(null)}
           notify={notify}

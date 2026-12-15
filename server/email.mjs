@@ -37,18 +37,29 @@ function parseSender(raw) {
 
 export async function sendMonthlyReportEmail(
   env,
-  { to, month, filename, pdfBytes, totalCount, paidCount, unpaidCount },
+  {
+    to,
+    month,
+    filename,
+    pdfBytes,
+    totalCount,
+    paidCount,
+    unpaidCount,
+    unpaidMonthCount = unpaidCount,
+    prevUnpaidCount = 0,
+  },
 ) {
   const base64Pdf = Buffer.from(pdfBytes).toString("base64");
   const subject = `Luciana · Reporte mensual de deudas (${month})`;
   const html = `<div style="font-family:Segoe UI,Arial,sans-serif;color:#17332b;line-height:1.5">
     <h2 style="color:#087c5a;margin-bottom:8px">Luciana · Reporte mensual de deudas (${month})</h2>
     <p>Hola,</p>
-    <p>Adjuntamos el reporte mensual en formato <strong>PDF</strong> correspondiente al periodo <strong>${month}</strong>.</p>
+    <p>Adjuntamos el reporte mensual en formato <strong>PDF</strong> correspondiente al periodo <strong>${month}</strong> (incluye pagadas y no pagadas del mes más deudas vencidas/sin pagar de meses anteriores).</p>
     <ul>
-      <li><strong>Total de deudas del mes:</strong> ${totalCount}</li>
-      <li><strong>Deudas pagadas:</strong> ${paidCount}</li>
-      <li><strong>Deudas pendientes / vencidas:</strong> ${unpaidCount}</li>
+      <li><strong>Total de deudas en el reporte:</strong> ${totalCount}</li>
+      <li><strong>Deudas pagadas del mes:</strong> ${paidCount}</li>
+      <li><strong>Deudas no pagadas del mes:</strong> ${unpaidMonthCount}</li>
+      <li><strong>Deudas vencidas / sin pagar de meses anteriores:</strong> ${prevUnpaidCount}</li>
     </ul>
     <p style="color:#65766f;font-size:12px">Enviado automáticamente desde Luciana Gestión de Pagos.</p>
   </div>`;
