@@ -19,7 +19,11 @@ import {
   getMercadoPagoDeviceId,
   type MercadoPagoInstance,
 } from "../lib/mercadopago-sdk";
-import { createCulqiCardToken, type CulqiStatus } from "../lib/culqi-sdk";
+import {
+  loadCulqiCheckoutV4,
+  openCulqiCheckoutForToken,
+  type CulqiStatus,
+} from "../lib/culqi-sdk";
 import { receiptPayload } from "./Reviews";
 import { VoucherPreview } from "../components/VoucherPreview";
 import type { Bill, User, CashData, PaymentMethodConfig } from "../types";
@@ -59,10 +63,6 @@ export function DirectProviderPayment({
   });
   const [brickLoading, setBrickLoading] = useState(false);
   const [culqiStatus, setCulqiStatus] = useState<CulqiStatus | null>(null);
-  const [newCardNumber, setNewCardNumber] = useState("");
-  const [newCardExpiry, setNewCardExpiry] = useState("");
-  const [newCardCvv, setNewCardCvv] = useState("");
-  const [newCardHolder, setNewCardHolder] = useState("");
   const [mpStatus, setMpStatus] = useState<{
     configured: boolean;
     publicKey?: string;
@@ -75,6 +75,7 @@ export function DirectProviderPayment({
   useEffect(() => {
     let live = true;
     void loadMercadoPagoDeviceSecurity();
+    void loadCulqiCheckoutV4().catch(() => {});
     void Promise.all([
       api<PaymentMethodConfig[]>("/payment-methods"),
       api<{
@@ -343,14 +344,13 @@ export function DirectProviderPayment({
     setMpBusy(true);
     setError("");
     try {
-      const cleanEmail = payerEmail.trim() || "pagos@luciana.pe";
-      const token = await createCulqiCardToken({
+      const token = await openCulqiCheckoutForToken({
         publicKey: culqiStatus.publicKey,
-        cardNumber: newCardNumber,
-        cvv: newCardCvv,
-        expiry: newCardExpiry,
-        email: cleanEmail,
+        title: `Pagar ${bill.title} (S/ 5.00)`,
+        amountCents: 500,
       });
+      const cleanEmail =
+        token.email || payerEmail.trim() || "pagos@luciana.pe";
       const res = await send<{
         ok: boolean;
         operation: string;
@@ -359,11 +359,7 @@ export function DirectProviderPayment({
         bill_id: bill.id,
         token_id: token.id,
         email: cleanEmail,
-        holder: newCardHolder.trim() || "Cliente Luciana",
       });
-      setNewCardNumber("");
-      setNewCardExpiry("");
-      setNewCardCvv("");
       onChanged();
       notify(
         `¡Pago aprobado con Culqi (${res.operation})! Voucher PDF generado.`,
@@ -704,101 +700,22 @@ export function DirectProviderPayment({
                   >
                     <div className="vault-checkout-head">
                       <span className="badge green">
-                        <Zap size={13} /> Pago directo con tarjeta · Culqi Perú
+                        <Zap size={13} /> Pago con tarjeta nueva · Culqi Checkout v4
                       </span>
-                      {culqiStatus.mode === "sandbox" ? (
-                        <button
-                          type="button"
-                          className="text-button"
-                          disabled={mpBusy}
-                          onClick={() => {
-                            setNewCardNumber("4111 1111 1111 1111");
-                            setNewCardHolder("Gerente Luciana");
-                            setNewCardExpiry("09/29");
-                            setNewCardCvv("123");
-                            setError("");
-                          }}
-                        >
-                          Rellenar Visa prueba Culqi
-                        </button>
-                      ) : null}
+                      <span className="badge">
+                        {culqiStatus.mode === "production"
+                          ? "Producción · S/ 5.00"
+                          : "Integración · S/ 5.00"}
+                      </span>
                     </div>
-                    <div className="autofill-inputs-grid">
-                      <Field label="Número de tarjeta">
-                        <input
-                          value={newCardNumber}
-                          onChange={(e) => {
-                            const d = e.target.value
-                              .replace(/\D/g, "")
-                              .slice(0, 16);
-                            setNewCardNumber(
-                              d.replace(/(.{4})/g, "$1 ").trim(),
-                            );
-                          }}
-                          placeholder="4111 1111 1111 1111"
-                          inputMode="numeric"
-                          required
-                          disabled={mpBusy}
-                        />
-                      </Field>
-                      <Field label="Titular de la tarjeta">
-                        <input
-                          value={newCardHolder}
-                          onChange={(e) => setNewCardHolder(e.target.value)}
-                          placeholder="Nombre y apellido"
-                          required
-                          disabled={mpBusy}
-                        />
-                      </Field>
-                      <Field label="Vencimiento (MM/AA)">
-                        <input
-                          value={newCardExpiry}
-                          onChange={(e) => {
-                            const d = e.target.value
-                              .replace(/\D/g, "")
-                              .slice(0, 4);
-                            setNewCardExpiry(
-                              d.length <= 2
-                                ? d
-                                : `${d.slice(0, 2)}/${d.slice(2)}`,
-                            );
-                          }}
-                          placeholder="09/29"
-                          pattern="(0[1-9]|1[0-2])/[0-9]{2}"
-                          maxLength={5}
-                          inputMode="numeric"
-                          required
-                          disabled={mpBusy}
-                        />
-                      </Field>
-                      <Field label="CVV">
-                        <input
-                          type="password"
-                          value={newCardCvv}
-                          onChange={(e) =>
-                            setNewCardCvv(
-                              e.target.value.replace(/\D/g, "").slice(0, 4),
-                            )
-                          }
-                          placeholder="123"
-                          inputMode="numeric"
-                          minLength={3}
-                          maxLength={4}
-                          required
-                          disabled={mpBusy}
-                        />
-                      </Field>
-                      <Field label="Correo del comprobante">
-                        <input
-                          type="email"
-                          value={payerEmail}
-                          onChange={(e) => setPayerEmail(e.target.value)}
-                          placeholder="pagos@luciana.pe"
-                          required
-                          disabled={mpBusy}
-                        />
-                      </Field>
-                    </div>
+                    <p className="muted">
+                      Se abrirá la ventana segura oficial de <strong>Culqi Perú</strong>{" "}
+                      para ingresar la tarjeta nueva y cobrar el monto referencial fijo de{" "}
+                      <strong>S/ 5.00</strong> (liquidando{" "}
+                      <strong>{money(bill.remaining_cents)}</strong>). Si deseas pagar en{" "}
+                      <strong>1 clic sin CVV y sin popup</strong>, guarda primero la
+                      tarjeta en <b>Tarjetas y billeteras</b>.
+                    </p>
                     <FormError message={error} />
                     <button
                       type="submit"
@@ -807,8 +724,8 @@ export function DirectProviderPayment({
                     >
                       <CreditCard size={17} />
                       {mpBusy
-                        ? "Procesando cobro en Culqi…"
-                        : "Pagar S/ 5.00 ahora con Culqi"}
+                        ? "Esperando confirmación en Culqi…"
+                        : "Abrir Culqi Checkout y pagar S/ 5.00"}
                     </button>
                   </form>
                 ) : (

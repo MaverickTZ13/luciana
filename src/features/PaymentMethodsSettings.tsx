@@ -13,7 +13,11 @@ import {
 } from "lucide-react";
 import { Field, FormError, Submit } from "../components/ui";
 import { api, send } from "../lib/api";
-import { createCulqiCardToken, type CulqiStatus } from "../lib/culqi-sdk";
+import {
+  openCulqiCheckoutForToken,
+  loadCulqiCheckoutV4,
+  type CulqiStatus,
+} from "../lib/culqi-sdk";
 import type { PaymentMethodConfig } from "../types";
 
 function detectCardBrand(digits: string): "Visa" | "Mastercard" | "Amex" | null {
@@ -71,11 +75,9 @@ export function PaymentMethodsSettings({
   const [cardType, setCardType] = useState<"Débito" | "Crédito">("Crédito");
   const [label, setLabel] = useState("");
   const [holder, setHolder] = useState("");
-  const [vaultEmail, setVaultEmail] = useState("pagos@luciana.pe");
   const [phone, setPhone] = useState("");
   const [cardInput, setCardInput] = useState("");
   const [expiry, setExpiry] = useState("");
-  const [cvv, setCvv] = useState("");
   const [isDefault, setIsDefault] = useState(true);
 
   const cardDigits = cardInput.replace(/\D/g, "");
@@ -102,6 +104,7 @@ export function PaymentMethodsSettings({
 
   useEffect(() => {
     void load();
+    void loadCulqiCheckoutV4().catch(() => {});
   }, []);
 
   function switchType(next: "wallet" | "card") {
@@ -129,26 +132,25 @@ export function PaymentMethodsSettings({
     setBusy(true);
     setError("");
     try {
-      const token = await createCulqiCardToken({
+      const token = await openCulqiCheckoutForToken({
         publicKey: culqiStatus.publicKey,
-        cardNumber: cardInput,
-        cvv,
-        expiry,
-        email: vaultEmail,
+        title: label.trim()
+          ? `Vincular ${label.trim()} (S/ 0.00)`
+          : "Luciana · Vincular tarjeta (Sin cobro)",
+        amountCents: 500,
       });
       const saved = await send<PaymentMethodConfig>("/culqi/cards", {
         token_id: token.id,
-        email: vaultEmail.trim(),
+        email: token.email,
         holder: holder.trim() || "Gerente Luciana",
         label: label.trim(),
-        expiry,
+        expiry: expiry.trim() || undefined,
         is_default: isDefault,
       });
       setLabel("");
       setHolder("");
       setCardInput("");
       setExpiry("");
-      setCvv("");
       if (!standalone) setShowForm(false);
       await load();
       notify(
@@ -199,7 +201,6 @@ export function PaymentMethodsSettings({
       setPhone("");
       setCardInput("");
       setExpiry("");
-      setCvv("");
       setIsDefault(false);
       if (!standalone) setShowForm(false);
       await load();
@@ -406,48 +407,27 @@ export function PaymentMethodsSettings({
                     <Sparkles size={16} />
                     <div>
                       <strong>
-                        Bóveda Culqi Perú (1 clic sin CVV · S/ 0.00 al guardar)
+                        Bóveda Culqi Perú ({culqiStatus?.mode === "production" ? "Producción" : "Integración"} · 1 clic sin CVV · S/ 0.00 al guardar)
                       </strong>
                       <p className="muted">
-                        Ingresa los datos <strong>una sola vez</strong>. El
-                        navegador los tokeniza directo en{" "}
-                        <code>secure.culqi.com</code> y guarda solo el{" "}
-                        <code>card_id</code> seguro. Al pagar deudas de{" "}
-                        <strong>Proveedores</strong>, todos los campos salen
-                        llenos y cobra en <strong>1 clic sin pedir CVV</strong>.
+                        Al pulsar el botón de abajo se abrirá la ventana oficial{" "}
+                        <strong>Culqi Checkout v4</strong> certificada PCI-DSS para
+                        vincular tu tarjeta <strong>una sola vez (sin cobrarte)</strong>.
+                        Luego, al pagar cualquier deuda de <strong>Proveedores</strong>,
+                        saldrá autocompletada y cobrará <strong>S/ 5.00 en 1 clic sin pedir CVV</strong>.
                       </p>
-                      {culqiStatus?.mode === "sandbox" ? (
-                        <button
-                          type="button"
-                          className="text-button"
-                          style={{ marginTop: 6 }}
-                          disabled={busy}
-                          onClick={() => {
-                            setLabel("Visa Corporativa Culqi");
-                            setHolder("Gerente Luciana");
-                            setVaultEmail("pagos@luciana.pe");
-                            setCardInput("4111 1111 1111 1111");
-                            setProvider("Visa");
-                            setExpiry("09/29");
-                            setCvv("123");
-                            setError("");
-                          }}
-                        >
-                          <Zap size={13} /> Rellenar Visa de prueba Culqi (4111…1111)
-                        </button>
-                      ) : null}
                     </div>
                   </div>
 
                   <div className="form-grid">
                     <Field
                       label="Alias de la tarjeta (opcional)"
-                      hint="Ej. Visa Corporativa BCP"
+                      hint="Ej. BCP Visa Débito Empresa"
                     >
                       <input
                         value={label}
                         onChange={(e) => setLabel(e.target.value)}
-                        placeholder="Ej. Visa Corporativa Culqi"
+                        placeholder="Ej. BCP Visa Débito"
                         maxLength={80}
                         disabled={busy}
                       />
@@ -465,73 +445,32 @@ export function PaymentMethodsSettings({
                     </Field>
                   </div>
 
-                  <div className="form-grid">
-                    <Field label="Número de tarjeta (16 dígitos)">
-                      <input
-                        value={cardInput}
-                        onChange={(e) => handleCardNumberChange(e.target.value)}
-                        placeholder="4111 1111 1111 1111"
-                        inputMode="numeric"
-                        autoComplete="cc-number"
-                        required
-                        disabled={busy}
-                      />
-                    </Field>
-                    <Field label="Correo del cliente en Culqi">
-                      <input
-                        type="email"
-                        value={vaultEmail}
-                        onChange={(e) => setVaultEmail(e.target.value)}
-                        placeholder="pagos@luciana.pe"
-                        required
-                        disabled={busy}
-                      />
-                    </Field>
-                  </div>
-
-                  <div className="form-grid">
-                    <Field label="Vencimiento (MM/AA)">
-                      <input
-                        value={expiry}
-                        onChange={(e) =>
-                          setExpiry(formatExpiryInput(e.target.value))
-                        }
-                        placeholder="09/29"
-                        pattern="(0[1-9]|1[0-2])/[0-9]{2}"
-                        maxLength={5}
-                        inputMode="numeric"
-                        required
-                        disabled={busy}
-                      />
-                    </Field>
-                    <Field
-                      label="CVV (solo para guardar 1 vez)"
-                      hint="No se guarda en Luciana ni se vuelve a pedir al pagar."
-                    >
-                      <input
-                        type="password"
-                        value={cvv}
-                        onChange={(e) =>
-                          setCvv(e.target.value.replace(/\D/g, "").slice(0, 4))
-                        }
-                        placeholder="123"
-                        inputMode="numeric"
-                        autoComplete="off"
-                        minLength={3}
-                        maxLength={4}
-                        required
-                        disabled={busy}
-                      />
-                    </Field>
-                  </div>
+                  <Field
+                    label="Vencimiento visible (MM/AA, opcional)"
+                    hint="Solo para mostrar en la tarjeta visual; el vencimiento real lo ingresa en Culqi."
+                  >
+                    <input
+                      value={expiry}
+                      onChange={(e) =>
+                        setExpiry(formatExpiryInput(e.target.value))
+                      }
+                      placeholder="09/29"
+                      pattern="((0[1-9]|1[0-2])/[0-9]{2})?"
+                      maxLength={5}
+                      inputMode="numeric"
+                      disabled={busy}
+                    />
+                  </Field>
 
                   <div className="pm-security-note">
                     <Lock size={14} />
                     <span>
-                      Cumplimiento PCI-DSS: el número y CVV viajan directo de tu
-                      navegador a <code>secure.culqi.com</code>; Luciana solo
-                      almacena el token de bóveda <code>crd_…</code> para cobrar
-                      en 1 clic sin pedir CVV.
+                      Cumplimiento PCI-DSS Producción: los datos de tu tarjeta se
+                      ingresan directamente en el popup oficial de{" "}
+                      <strong>Culqi Checkout v4</strong> (aunque muestre S/ 5.00
+                      como referencia, <strong>no se realiza ningún cobro</strong>{" "}
+                      al guardar; solo se genera el token de bóveda{" "}
+                      <code>crd_live_…</code>).
                     </span>
                   </div>
 
@@ -546,7 +485,7 @@ export function PaymentMethodsSettings({
                   </label>
 
                   <Submit busy={busy}>
-                    Guardar tarjeta en Bóveda Culqi (S/ 0.00)
+                    Abrir Culqi y guardar tarjeta en bóveda (Sin cobro)
                   </Submit>
                 </form>
               ) : (
