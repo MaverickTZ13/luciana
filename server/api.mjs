@@ -514,9 +514,26 @@ export async function handleRequest(request, env, ctx = null) {
           };
         }
         const lastSent = Number(state.push_last_sent_at || 0);
-        // On app entry: ALWAYS allow immediately and reset the 10-minute clock.
-        // On periodic tick: allow ONLY if >= 10 full minutes have passed.
-        if (!isEntry && lastSent > 0 && now - lastSent < TEN_MIN) {
+        if (isEntry) {
+          // On every entry / reload: ALWAYS show immediately, and ONLY start the
+          // 10-minute clock if it is not already running (never reset an active cycle).
+          if (!lastSent) {
+            state.push_last_sent_at = now;
+            for (const sub of state.device_subscriptions || []) {
+              sub.last_sent_at = now;
+            }
+          }
+          return {
+            ok: true,
+            allowed: true,
+            today: currentDate,
+            due_today: dueToday,
+            interval_minutes: 10,
+          };
+        }
+        // On periodic tick: allow ONLY when >= 10 full minutes have passed since
+        // the start of the active 10-minute cycle.
+        if (lastSent > 0 && now - lastSent < TEN_MIN) {
           return {
             ok: true,
             allowed: false,

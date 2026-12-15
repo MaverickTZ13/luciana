@@ -184,7 +184,7 @@ export function App() {
   useEffect(() => {
     if (!user || !hasDueToday || deviceNotifState !== "granted") return;
     let active = true;
-    const TEN_MINUTES_MS = 10 * 60 * 1000;
+    const CHECK_EVERY_MS = 60 * 1000;
     const fire = async (isEntry: boolean) => {
       try {
         const slot = await claimNotificationSlot({ entry: isEntry });
@@ -213,7 +213,7 @@ export function App() {
       }
     };
     void fire(true);
-    const timer = setInterval(() => void fire(false), TEN_MINUTES_MS);
+    const timer = setInterval(() => void fire(false), CHECK_EVERY_MS);
     return () => {
       active = false;
       clearInterval(timer);
