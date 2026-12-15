@@ -1,11 +1,7 @@
 import { useState, useEffect, useId, useRef } from "react";
 import {
   CreditCard,
-  Smartphone,
-  CheckCircle2,
   Zap,
-  ExternalLink,
-  ShieldCheck,
   Sparkles,
   Lock,
 } from "lucide-react";
@@ -28,8 +24,6 @@ import { receiptPayload } from "./Reviews";
 import { VoucherPreview } from "../components/VoucherPreview";
 import type { Bill, User, CashData, PaymentMethodConfig } from "../types";
 
-type InlinePayTab = "yape" | "card" | "saved";
-
 export function DirectProviderPayment({
   bill,
   onChanged,
@@ -45,25 +39,14 @@ export function DirectProviderPayment({
   const mpVaultRef = useRef<MercadoPagoInstance | null>(null);
   const [methods, setMethods] = useState<PaymentMethodConfig[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selectedVaultCardId, setSelectedVaultCardId] = useState<number | null>(
     null,
   );
   const [useNewCardBrick, setUseNewCardBrick] = useState(false);
   const [cvvNotice, setCvvNotice] = useState("");
   const [cvvReady, setCvvReady] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [mpBusy, setMpBusy] = useState(false);
-  const [mpRefAmount, setMpRefAmount] = useState<number>(2);
-  const [payTab, setPayTab] = useState<InlinePayTab>("card");
-  const [yapePhone, setYapePhone] = useState(() => {
-    try {
-      return window.localStorage.getItem("luciana:yape-phone") || "";
-    } catch {
-      return "";
-    }
-  });
-  const [yapeOtp, setYapeOtp] = useState("");
+  const mpRefAmount = 5;
   const [payerEmail, setPayerEmail] = useState(() => {
     try {
       return (
@@ -87,7 +70,7 @@ export function DirectProviderPayment({
     mode: string;
   } | null>(null);
   const [error, setError] = useState("");
-  useModalLock(busy || mpBusy);
+  useModalLock(mpBusy);
 
   useEffect(() => {
     let live = true;
@@ -106,8 +89,6 @@ export function DirectProviderPayment({
         if (!live) return;
         const activeList = list.filter((m) => m.active);
         setMethods(activeList);
-        const def = activeList.find((m) => m.is_default) || activeList[0];
-        setSelectedId(def ? def.id : null);
         const cardRank = (m: PaymentMethodConfig) =>
           m.culqi_vault && m.culqi_card_id
             ? 3
@@ -177,7 +158,7 @@ export function DirectProviderPayment({
       selectedCard?.mp_customer_id,
   );
   const showingSideBySideCards = Boolean(
-    payTab === "card" && savedCards.length > 0 && !useNewCardBrick && selectedCard,
+    savedCards.length > 0 && !useNewCardBrick && selectedCard,
   );
 
   // Mount compact Mercado Pago Secure CVV Field automatically for Bóveda MP cards
@@ -244,7 +225,6 @@ export function DirectProviderPayment({
   // Mount Mercado Pago Card Payment Brick only when Culqi is not configured
   useEffect(() => {
     if (
-      payTab !== "card" ||
       showingSideBySideCards ||
       culqiStatus?.configured ||
       !mpStatus?.inlineReady ||
@@ -345,7 +325,6 @@ export function DirectProviderPayment({
       }
     };
   }, [
-    payTab,
     showingSideBySideCards,
     culqiStatus?.configured,
     mpStatus?.inlineReady,
@@ -501,281 +480,48 @@ export function DirectProviderPayment({
     }
   }
 
-  async function handleInlineYapePay(e: React.FormEvent) {
-    e.preventDefault();
-    if (!mpStatus?.publicKey) {
-      setError("Falta MP_PUBLIC_KEY en el servidor para pagos directos en página.");
-      return;
-    }
-    const cleanPhone = yapePhone.replace(/\D/g, "");
-    const cleanOtp = yapeOtp.replace(/\D/g, "");
-    if (!/^9\d{8}$/.test(cleanPhone)) {
-      setError("Ingresa un número de celular Yape válido de 9 dígitos.");
-      return;
-    }
-    if (!/^\d{6}$/.test(cleanOtp)) {
-      setError("Ingresa el código de aprobación Yape de 6 dígitos.");
-      return;
-    }
-    setMpBusy(true);
-    setError("");
-    try {
-      try {
-        window.localStorage.setItem("luciana:yape-phone", cleanPhone);
-        window.localStorage.setItem("luciana:payer-email", payerEmail.trim());
-      } catch {
-        // ignore
-      }
-      const MercadoPago = await loadMercadoPagoSdk();
-      const mp = new MercadoPago(mpStatus.publicKey, { locale: "es-PE" });
-      const yapeToken = await mp
-        .yape({ phoneNumber: cleanPhone, otp: cleanOtp })
-        .create();
-      if (!yapeToken?.id) {
-        throw new Error("Mercado Pago no devolvió un token válido de Yape.");
-      }
-      const res = await send<{
-        ok: boolean;
-        operation: string;
-        method_label: string;
-      }>("/mercado-pago/pagar-directo", {
-        bill_id: bill.id,
-        token: yapeToken.id,
-        payment_method_id: "yape",
-        installments: 1,
-        transaction_amount: mpRefAmount,
-        device_id:
-          getMercadoPagoDeviceId() || (await loadMercadoPagoDeviceSecurity()),
-        payer: { email: payerEmail.trim() || "pagos@luciana.pe" },
-      });
-      setYapeOtp("");
-      onChanged();
-      notify(
-        `¡Pago real con Yape aprobado (${res.operation}) aquí mismo! Voucher PDF generado.`,
-      );
-    } catch (err) {
-      const msg =
-        (err as Error)?.message ||
-        "No se pudo procesar el pago con Yape. Verifica el celular y el código de 6 dígitos.";
-      setError(msg);
-    } finally {
-      setMpBusy(false);
-    }
-  }
-
-  async function handleMercadoPagoCheckout() {
-    setMpBusy(true);
-    setError("");
-    try {
-      const res = await send<{
-        ok: boolean;
-        init_point: string;
-        preference_id: string;
-      }>("/crear-pago", {
-        bill_id: bill.id,
-        title: `Pago referencial · ${bill.title} (${bill.supplier})`,
-        quantity: 1,
-        unit_price: mpRefAmount,
-      });
-      if (!res.init_point) {
-        throw new Error("Mercado Pago no devolvió el enlace de pago.");
-      }
-      window.location.href = res.init_point;
-    } catch (err) {
-      setError((err as Error).message);
-      setMpBusy(false);
-    }
-  }
-
-  async function handleDirectPay(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedId) {
-      setError("Selecciona una billetera digital o tarjeta configurada.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const res = await send<{
-        ok: boolean;
-        operation: string;
-        method_label: string;
-      }>(`/bills/${bill.id}/direct-pay`, {
-        payment_method_id: selectedId,
-        amount_cents: bill.remaining_cents,
-      });
-      onChanged();
-      notify(
-        `Pago directo ejecutado (${res.operation}) con ${res.method_label}. Se generó el comprobante PDF.`,
-      );
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <section className="detail-section direct-pay-box">
       <div className="section-head">
         <h3>
-          <Zap size={18} /> Pagar directo al proveedor (sin salir de Luciana)
+          <CreditCard size={18} /> Pagar directo al proveedor con tarjeta (sin salir de Luciana)
         </h3>
         <span className="badge green">Proveedores · PEN</span>
       </div>
 
-      <div className="inline-pay-tabs" role="tablist" aria-label="Modo de pago directo">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={payTab === "yape"}
-          className={`inline-pay-tab ${payTab === "yape" ? "active" : ""}`}
-          onClick={() => {
-            setPayTab("yape");
-            setError("");
-          }}
-        >
-          <Smartphone size={15} />
-          Yape aquí mismo
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={payTab === "card"}
-          className={`inline-pay-tab ${payTab === "card" ? "active" : ""}`}
-          onClick={() => {
-            setPayTab("card");
-            setError("");
-          }}
-        >
-          <CreditCard size={15} />
-          Tarjeta aquí mismo
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={payTab === "saved"}
-          className={`inline-pay-tab ${payTab === "saved" ? "active" : ""}`}
-          onClick={() => {
-            setPayTab("saved");
-            setError("");
-          }}
-        >
-          <ShieldCheck size={15} />
-          Medios del admin / Checkout Pro
-        </button>
-      </div>
+      <div className="mp-inline-card">
+        {isSelectedVaultCulqi || (useNewCardBrick && culqiStatus?.configured) ? (
+          <div className="mp-inline-top">
+            <small className="muted">
+              Cobro directo vía{" "}
+              <strong>
+                Culqi Perú ({culqiStatus?.mode === "production" ? "Producción" : "Integración"})
+              </strong>{" "}
+              para liquidar <strong>{money(bill.remaining_cents)}</strong> sin salir de Luciana:
+            </small>
+            <span className="badge green">
+              {isSelectedVaultCulqi ? "Bóveda Culqi · 1 clic sin CVV" : "Culqi API v2 · PEN"}
+            </span>
+          </div>
+        ) : (
+          <div className="mp-inline-top">
+            <small className="muted">
+              Selecciona una tarjeta guardada por el Gerente para liquidar{" "}
+              <strong>{money(bill.remaining_cents)}</strong> sin salir de Luciana:
+            </small>
+            <span className="badge green">Pago con tarjeta · PEN</span>
+          </div>
+        )}
 
-      {payTab !== "saved" ? (
-        <div className="mp-inline-card">
-          {payTab === "card" && (isSelectedVaultCulqi || (useNewCardBrick && culqiStatus?.configured)) ? (
-            <div className="mp-inline-top">
-              <small className="muted">
-                Cobro directo vía <strong>Culqi Perú ({culqiStatus?.mode === "production" ? "Producción" : "Integración"})</strong>{" "}
-                para liquidar <strong>{money(bill.remaining_cents)}</strong> sin salir de Luciana:
-              </small>
-              <span className="badge green">
-                {isSelectedVaultCulqi ? "Bóveda Culqi · 1 clic sin CVV" : "Culqi API v2 · PEN"}
-              </span>
-            </div>
-          ) : (
-            <div className="mp-inline-top">
-              <small className="muted">
-                Cobro real directo vía Mercado Pago Perú (sin salir de esta página)
-                para liquidar la deuda de <strong>{money(bill.remaining_cents)}</strong>:
-              </small>
-              <div className="chart-mode-pills" role="group" aria-label="Monto referencial Mercado Pago">
-                {[2, 5].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    className={`chart-pill ${mpRefAmount === amt ? "active" : ""}`}
-                    disabled={mpBusy || busy}
-                    onClick={() => setMpRefAmount(amt)}
-                  >
-                    S/ {amt.toFixed(2)} {amt === 2 ? "(Mínimo)" : "(Tarjetas)"}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {payTab === "yape" && !mpStatus?.inlineReady ? (
-            <div className="notice">
-              Configura <code>MP_ACCESS_TOKEN</code> y <code>MP_PUBLIC_KEY</code>{" "}
-              para habilitar pagos con Yape en esta página.
-            </div>
-          ) : payTab === "card" && !culqiStatus?.configured && !mpStatus?.inlineReady ? (
-            <div className="notice">
-              Configura <code>CULQI_PUBLIC_KEY</code> / <code>CULQI_SECRET_KEY</code>{" "}
-              para habilitar pagos con tarjeta en esta página.
-            </div>
-          ) : payTab === "yape" ? (
-            <form onSubmit={handleInlineYapePay} className="inline-yape-form">
-              <div className="form-grid">
-                <Field
-                  label="Celular Yape (9 dígitos)"
-                  hint="Se recuerda automáticamente en este navegador para futuros pagos."
-                >
-                  <input
-                    type="tel"
-                    autoComplete="tel"
-                    value={yapePhone}
-                    onChange={(e) =>
-                      setYapePhone(e.target.value.replace(/\D/g, "").slice(0, 9))
-                    }
-                    placeholder="987654321"
-                    pattern="9[0-9]{8}"
-                    maxLength={9}
-                    required
-                    disabled={mpBusy}
-                  />
-                </Field>
-                <Field
-                  label="Código de aprobación Yape (6 dígitos)"
-                  hint="Ábrelo en tu app Yape → Aprobar compras."
-                >
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    value={yapeOtp}
-                    onChange={(e) =>
-                      setYapeOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
-                    }
-                    placeholder="123456"
-                    pattern="[0-9]{6}"
-                    maxLength={6}
-                    required
-                    disabled={mpBusy}
-                  />
-                </Field>
-              </div>
-              <Field label="Correo del comprobante">
-                <input
-                  type="email"
-                  autoComplete="email"
-                  value={payerEmail}
-                  onChange={(e) => setPayerEmail(e.target.value)}
-                  placeholder="pagos@luciana.pe"
-                  required
-                  disabled={mpBusy}
-                />
-              </Field>
-              <FormError message={error} />
-              <button
-                type="submit"
-                className="button mp-pay-button"
-                disabled={mpBusy}
-              >
-                <Smartphone size={17} />
-                {mpBusy
-                  ? "Procesando cobro real con Yape…"
-                  : `Pagar S/ ${mpRefAmount.toFixed(2)} con Yape ahora`}
-              </button>
-            </form>
-          ) : (
-            <div className="cards-side-by-side">
+        {loading ? (
+          <p className="muted">Cargando tarjetas configuradas…</p>
+        ) : !culqiStatus?.configured && !mpStatus?.inlineReady && savedCards.length === 0 ? (
+          <div className="notice">
+            Configura <code>CULQI_PUBLIC_KEY</code> y <code>CULQI_SECRET_KEY</code>{" "}
+            o agrega una tarjeta en <b>Tarjetas y billeteras</b>.
+          </div>
+        ) : (
+          <div className="cards-side-by-side">
               <aside
                 className="cards-sidebar-picker"
                 aria-label="Tarjetas guardadas del Gerente"
@@ -795,7 +541,7 @@ export function DirectProviderPayment({
                     <button
                       key={c.id}
                       type="button"
-                      disabled={mpBusy || busy}
+                      disabled={mpBusy}
                       className={`side-card-tile ${brandTone} ${active ? "selected" : ""}`}
                       onClick={() => {
                         setSelectedVaultCardId(c.id);
@@ -829,7 +575,7 @@ export function DirectProviderPayment({
                 })}
                 <button
                   type="button"
-                  disabled={mpBusy || busy}
+                  disabled={mpBusy}
                   className={`side-card-new-btn ${useNewCardBrick ? "selected" : ""}`}
                   onClick={() => {
                     setUseNewCardBrick(true);
@@ -1081,103 +827,7 @@ export function DirectProviderPayment({
               </div>
             </div>
           )}
-        </div>
-      ) : (
-        <>
-          <div className="mp-checkout-box">
-            <div className="mp-checkout-copy">
-              <strong>
-                <CreditCard size={16} /> Abrir pasarela externa Mercado Pago
-                Checkout Pro
-              </strong>
-              <small>
-                Alternativa con redirección a Mercado Pago Perú (S/{" "}
-                {mpRefAmount.toFixed(2)} referencial).
-              </small>
-            </div>
-            <button
-              type="button"
-              className="button mp-pay-button"
-              disabled={mpBusy || busy}
-              onClick={() => void handleMercadoPagoCheckout()}
-            >
-              <CreditCard size={17} />
-              {mpBusy
-                ? "Conectando con Mercado Pago…"
-                : `Ir a Checkout Pro (S/ ${mpRefAmount.toFixed(2)})`}
-              <ExternalLink size={15} />
-            </button>
-          </div>
-
-          <p className="muted mp-or-divider">
-            O paga en 1 clic con una billetera digital / tarjeta preconfigurada por
-            el administrador:
-          </p>
-
-          {loading ? (
-            <p className="muted">Cargando medios configurados…</p>
-          ) : !methods.length ? (
-            <div className="notice">
-              <strong>Sin medios configurados</strong>
-              <p>
-                El administrador debe registrar al menos una billetera digital (Yape
-                / Plin) o tarjeta en{" "}
-                <b>Configuración → Billeteras digitales y tarjetas</b>.
-              </p>
-            </div>
-          ) : (
-            <form onSubmit={handleDirectPay} className="direct-pay-form">
-              <div
-                className="pm-selector-list"
-                role="radiogroup"
-                aria-label="Medios de pago configurados"
-              >
-                {methods.map((m) => (
-                  <label
-                    key={m.id}
-                    className={`pm-selector-option ${selectedId === m.id ? "selected" : ""}`}
-                  >
-                    <input
-                      type="radio"
-                      name="payment_method_id"
-                      value={m.id}
-                      checked={selectedId === m.id}
-                      onChange={() => setSelectedId(m.id)}
-                      disabled={busy || mpBusy}
-                    />
-                    <span className="pm-icon">
-                      {m.type === "wallet" ? (
-                        <Smartphone size={18} />
-                      ) : (
-                        <CreditCard size={18} />
-                      )}
-                    </span>
-                    <span>
-                      <strong>
-                        {m.label} ({m.provider})
-                      </strong>
-                      <small>
-                        {m.type === "wallet"
-                          ? `Billetera digital · ${m.phone_masked}`
-                          : `Tarjeta ${m.card_type || ""} · •••• ${m.last4} · Vence ${m.expiry}`}
-                      </small>
-                    </span>
-                    {selectedId === m.id ? <CheckCircle2 size={17} /> : null}
-                  </label>
-                ))}
-              </div>
-              <div className="direct-pay-summary">
-                <span>Importe a pagar ahora</span>
-                <strong>{money(bill.remaining_cents)}</strong>
-              </div>
-              <FormError message={error} />
-              <Submit busy={busy} disabled={!selectedId || mpBusy}>
-                Pagar {money(bill.remaining_cents)} directo (billetera / tarjeta)
-              </Submit>
-            </form>
-          )}
-        </>
-      )}
+      </div>
     </section>
   );
 }
