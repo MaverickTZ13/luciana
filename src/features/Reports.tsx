@@ -51,7 +51,7 @@ export function Reports({
   const [category, setCategory] = useState("all");
   const [hoveredMonth, setHoveredMonth] = useState<string | null>(null);
   const [drillMonth, setDrillMonth] = useState<string | null>(null);
-  const [drillChartMode, setDrillChartMode] = useState<"debt" | "category">("debt");
+  const [drillChartMode, setDrillChartMode] = useState<"debt" | "category">("category");
   const [drillCategoryFilter, setDrillCategoryFilter] = useState<string>("all");
   const [emailModalMonth, setEmailModalMonth] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -750,17 +750,17 @@ function MonthDetailCharts({
             <div className="chart-mode-pills" role="group" aria-label="Agrupación del gráfico mensual">
               <button
                 type="button"
-                className={`chart-pill ${chartMode === "debt" ? "active" : ""}`}
-                onClick={() => onChangeMode("debt")}
-              >
-                Por deuda
-              </button>
-              <button
-                type="button"
                 className={`chart-pill ${chartMode === "category" ? "active" : ""}`}
                 onClick={() => onChangeMode("category")}
               >
                 Por categoría
+              </button>
+              <button
+                type="button"
+                className={`chart-pill ${chartMode === "debt" ? "active" : ""}`}
+                onClick={() => onChangeMode("debt")}
+              >
+                Por deuda
               </button>
             </div>
           </div>
