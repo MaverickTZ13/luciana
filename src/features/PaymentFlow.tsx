@@ -23,6 +23,7 @@ import {
   getMercadoPagoDeviceId,
   type MercadoPagoInstance,
 } from "../lib/mercadopago-sdk";
+import { createCulqiCardToken, type CulqiStatus } from "../lib/culqi-sdk";
 import { receiptPayload } from "./Reviews";
 import { VoucherPreview } from "../components/VoucherPreview";
 import type { Bill, User, CashData, PaymentMethodConfig } from "../types";
@@ -74,6 +75,11 @@ export function DirectProviderPayment({
     }
   });
   const [brickLoading, setBrickLoading] = useState(false);
+  const [culqiStatus, setCulqiStatus] = useState<CulqiStatus | null>(null);
+  const [newCardNumber, setNewCardNumber] = useState("");
+  const [newCardExpiry, setNewCardExpiry] = useState("");
+  const [newCardCvv, setNewCardCvv] = useState("");
+  const [newCardHolder, setNewCardHolder] = useState("");
   const [mpStatus, setMpStatus] = useState<{
     configured: boolean;
     publicKey?: string;
@@ -94,30 +100,43 @@ export function DirectProviderPayment({
         inlineReady?: boolean;
         mode: string;
       }>("/mercado-pago/status").catch(() => null),
+      api<CulqiStatus>("/culqi/status").catch(() => null),
     ])
-      .then(([list, mp]) => {
+      .then(([list, mp, culqi]) => {
         if (!live) return;
         const activeList = list.filter((m) => m.active);
         setMethods(activeList);
         const def = activeList.find((m) => m.is_default) || activeList[0];
         setSelectedId(def ? def.id : null);
+        const cardRank = (m: PaymentMethodConfig) =>
+          m.culqi_vault && m.culqi_card_id
+            ? 3
+            : m.mp_vault && m.mp_card_id
+              ? 2
+              : 1;
         const cardsOnly = activeList
           .filter((m) => m.type === "card")
           .sort(
             (a, b) =>
-              Number(Boolean(b.mp_vault && b.mp_card_id)) -
-                Number(Boolean(a.mp_vault && a.mp_card_id)) ||
+              cardRank(b) - cardRank(a) ||
               Number(b.is_default) - Number(a.is_default) ||
               a.id - b.id,
           );
         const defCard =
-          cardsOnly.find((m) => m.is_default) || cardsOnly[0] || null;
+          cardsOnly.find((m) => m.is_default && m.culqi_vault) ||
+          cardsOnly.find((m) => m.culqi_vault) ||
+          cardsOnly.find((m) => m.is_default) ||
+          cardsOnly[0] ||
+          null;
         setSelectedVaultCardId(defCard ? defCard.id : null);
-        if (defCard?.mp_payer_email) {
+        if (defCard?.culqi_payer_email) {
+          setPayerEmail(defCard.culqi_payer_email);
+        } else if (defCard?.mp_payer_email) {
           setPayerEmail(defCard.mp_payer_email);
         }
         setUseNewCardBrick(cardsOnly.length === 0);
         setMpStatus(mp);
+        setCulqiStatus(culqi);
       })
       .catch((e) => {
         if (live) setError((e as Error).message);
@@ -130,12 +149,17 @@ export function DirectProviderPayment({
     };
   }, []);
 
+  const cardRank = (m: PaymentMethodConfig) =>
+    m.culqi_vault && m.culqi_card_id
+      ? 3
+      : m.mp_vault && m.mp_card_id
+        ? 2
+        : 1;
   const savedCards = methods
     .filter((m) => m.type === "card")
     .sort(
       (a, b) =>
-        Number(Boolean(b.mp_vault && b.mp_card_id)) -
-          Number(Boolean(a.mp_vault && a.mp_card_id)) ||
+        cardRank(b) - cardRank(a) ||
         Number(b.is_default) - Number(a.is_default) ||
         a.id - b.id,
     );
@@ -143,8 +167,12 @@ export function DirectProviderPayment({
     savedCards.find((m) => m.id === selectedVaultCardId) ||
     savedCards[0] ||
     null;
+  const isSelectedVaultCulqi = Boolean(
+    selectedCard?.culqi_vault && selectedCard?.culqi_card_id,
+  );
   const isSelectedVaultMp = Boolean(
-    selectedCard?.mp_vault &&
+    !isSelectedVaultCulqi &&
+      selectedCard?.mp_vault &&
       selectedCard?.mp_card_id &&
       selectedCard?.mp_customer_id,
   );
@@ -213,11 +241,12 @@ export function DirectProviderPayment({
     securityFieldId,
   ]);
 
-  // Mount Mercado Pago Card Payment Brick directly inside the page when entering a new card
+  // Mount Mercado Pago Card Payment Brick only when Culqi is not configured
   useEffect(() => {
     if (
       payTab !== "card" ||
       showingSideBySideCards ||
+      culqiStatus?.configured ||
       !mpStatus?.inlineReady ||
       !mpStatus.publicKey
     ) {
@@ -318,12 +347,54 @@ export function DirectProviderPayment({
   }, [
     payTab,
     showingSideBySideCards,
+    culqiStatus?.configured,
     mpStatus?.inlineReady,
     mpStatus?.publicKey,
     mpRefAmount,
     brickContainerId,
     bill.id,
   ]);
+
+  async function handleNewCulqiCardPay(e: React.FormEvent) {
+    e.preventDefault();
+    if (!culqiStatus?.publicKey) {
+      setError("Falta configurar CULQI_PUBLIC_KEY en el servidor.");
+      return;
+    }
+    setMpBusy(true);
+    setError("");
+    try {
+      const cleanEmail = payerEmail.trim() || "pagos@luciana.pe";
+      const token = await createCulqiCardToken({
+        publicKey: culqiStatus.publicKey,
+        cardNumber: newCardNumber,
+        cvv: newCardCvv,
+        expiry: newCardExpiry,
+        email: cleanEmail,
+      });
+      const res = await send<{
+        ok: boolean;
+        operation: string;
+        method_label: string;
+      }>("/culqi/pagar-token", {
+        bill_id: bill.id,
+        token_id: token.id,
+        email: cleanEmail,
+        holder: newCardHolder.trim() || "Cliente Luciana",
+      });
+      setNewCardNumber("");
+      setNewCardExpiry("");
+      setNewCardCvv("");
+      onChanged();
+      notify(
+        `¡Pago aprobado con Culqi (${res.operation})! Voucher PDF generado.`,
+      );
+    } catch (err) {
+      setError((err as Error).message || "No se pudo procesar el pago con Culqi.");
+    } finally {
+      setMpBusy(false);
+    }
+  }
 
   async function handleSavedCardPay(e: React.FormEvent) {
     e.preventDefault();
@@ -335,7 +406,30 @@ export function DirectProviderPayment({
     setError("");
     setCvvNotice("");
     try {
-      if (isSelectedVaultMp && selectedCard.mp_card_id) {
+      if (isSelectedVaultCulqi && selectedCard.culqi_card_id) {
+        const cleanEmail =
+          payerEmail.trim() ||
+          selectedCard.culqi_payer_email ||
+          "pagos@luciana.pe";
+        try {
+          window.localStorage.setItem("luciana:payer-email", cleanEmail);
+        } catch {
+          // ignore
+        }
+        const res = await send<{
+          ok: boolean;
+          operation: string;
+          method_label: string;
+        }>("/culqi/pagar-tarjeta-guardada", {
+          bill_id: bill.id,
+          saved_method_id: selectedCard.id,
+          payer_email: cleanEmail,
+        });
+        onChanged();
+        notify(
+          `¡Cobro aprobado en 1 clic sin CVV con Bóveda Culqi (${res.operation})! Voucher PDF generado.`,
+        );
+      } else if (isSelectedVaultMp && selectedCard.mp_card_id) {
         if (!mpVaultRef.current) {
           throw new Error(
             "El campo seguro de CVV aún se está cargando. Espera un segundo e intenta de nuevo.",
@@ -574,30 +668,47 @@ export function DirectProviderPayment({
 
       {payTab !== "saved" ? (
         <div className="mp-inline-card">
-          <div className="mp-inline-top">
-            <small className="muted">
-              Cobro real directo vía Mercado Pago Perú (sin salir de esta página)
-              para liquidar la deuda de <strong>{money(bill.remaining_cents)}</strong>:
-            </small>
-            <div className="chart-mode-pills" role="group" aria-label="Monto referencial Mercado Pago">
-              {[2, 5].map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  className={`chart-pill ${mpRefAmount === amt ? "active" : ""}`}
-                  disabled={mpBusy || busy}
-                  onClick={() => setMpRefAmount(amt)}
-                >
-                  S/ {amt.toFixed(2)} {amt === 2 ? "(Mínimo)" : "(Tarjetas)"}
-                </button>
-              ))}
+          {payTab === "card" && (isSelectedVaultCulqi || (useNewCardBrick && culqiStatus?.configured)) ? (
+            <div className="mp-inline-top">
+              <small className="muted">
+                Cobro directo vía <strong>Culqi Perú ({culqiStatus?.mode === "production" ? "Producción" : "Integración"})</strong>{" "}
+                para liquidar <strong>{money(bill.remaining_cents)}</strong> sin salir de Luciana:
+              </small>
+              <span className="badge green">
+                {isSelectedVaultCulqi ? "Bóveda Culqi · 1 clic sin CVV" : "Culqi API v2 · PEN"}
+              </span>
             </div>
-          </div>
+          ) : (
+            <div className="mp-inline-top">
+              <small className="muted">
+                Cobro real directo vía Mercado Pago Perú (sin salir de esta página)
+                para liquidar la deuda de <strong>{money(bill.remaining_cents)}</strong>:
+              </small>
+              <div className="chart-mode-pills" role="group" aria-label="Monto referencial Mercado Pago">
+                {[2, 5].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    className={`chart-pill ${mpRefAmount === amt ? "active" : ""}`}
+                    disabled={mpBusy || busy}
+                    onClick={() => setMpRefAmount(amt)}
+                  >
+                    S/ {amt.toFixed(2)} {amt === 2 ? "(Mínimo)" : "(Tarjetas)"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
-          {!mpStatus?.inlineReady ? (
+          {payTab === "yape" && !mpStatus?.inlineReady ? (
             <div className="notice">
               Configura <code>MP_ACCESS_TOKEN</code> y <code>MP_PUBLIC_KEY</code>{" "}
-              para habilitar pagos reales incrustados en esta página.
+              para habilitar pagos con Yape en esta página.
+            </div>
+          ) : payTab === "card" && !culqiStatus?.configured && !mpStatus?.inlineReady ? (
+            <div className="notice">
+              Configura <code>CULQI_PUBLIC_KEY</code> / <code>CULQI_SECRET_KEY</code>{" "}
+              para habilitar pagos con tarjeta en esta página.
             </div>
           ) : payTab === "yape" ? (
             <form onSubmit={handleInlineYapePay} className="inline-yape-form">
@@ -688,7 +799,9 @@ export function DirectProviderPayment({
                       className={`side-card-tile ${brandTone} ${active ? "selected" : ""}`}
                       onClick={() => {
                         setSelectedVaultCardId(c.id);
-                        if (c.mp_payer_email) {
+                        if (c.culqi_payer_email) {
+                          setPayerEmail(c.culqi_payer_email);
+                        } else if (c.mp_payer_email) {
                           setPayerEmail(c.mp_payer_email);
                         }
                         setUseNewCardBrick(false);
@@ -699,7 +812,11 @@ export function DirectProviderPayment({
                       <div className="side-card-top">
                         <span>{c.provider}</span>
                         <span className="side-card-pill">
-                          {c.mp_vault && c.mp_card_id ? "Bóveda MP" : "Directa"}
+                          {c.culqi_vault && c.culqi_card_id
+                            ? "Culqi · 1 clic"
+                            : c.mp_vault && c.mp_card_id
+                              ? "Bóveda MP"
+                              : "Directa"}
                         </span>
                       </div>
                       <div className="side-card-num">•••• {c.last4}</div>
@@ -733,9 +850,11 @@ export function DirectProviderPayment({
                         <Sparkles size={13} /> Todos los campos autocompletados
                       </span>
                       <span className="badge">
-                        {isSelectedVaultMp
-                          ? `Cobro real MP · S/ ${mpRefAmount.toFixed(2)}`
-                          : `Pago directo · ${money(bill.remaining_cents)}`}
+                        {isSelectedVaultCulqi
+                          ? `Bóveda Culqi · ${money(bill.remaining_cents)}`
+                          : isSelectedVaultMp
+                            ? `Cobro real MP · S/ ${mpRefAmount.toFixed(2)}`
+                            : `Pago directo · ${money(bill.remaining_cents)}`}
                       </span>
                     </div>
 
@@ -753,7 +872,7 @@ export function DirectProviderPayment({
                           type="text"
                           readOnly
                           className="autofilled-input"
-                          value={`${selectedCard.provider} · ${selectedCard.card_type || "Débito"}${selectedCard.mp_issuer_name ? ` (${selectedCard.mp_issuer_name})` : ""}`}
+                          value={`${selectedCard.provider} · ${selectedCard.card_type || "Crédito"}${selectedCard.culqi_issuer_name ? ` (${selectedCard.culqi_issuer_name})` : selectedCard.mp_issuer_name ? ` (${selectedCard.mp_issuer_name})` : ""}`}
                         />
                       </Field>
                       <Field label="Titular de la tarjeta">
@@ -802,7 +921,11 @@ export function DirectProviderPayment({
                             type="text"
                             readOnly
                             className="autofilled-input cvv-ok"
-                            value="•••  (Listo · 1 clic)"
+                            value={
+                              isSelectedVaultCulqi
+                                ? "•••  (Bóveda Culqi · Sin CVV)"
+                                : "•••  (Listo · 1 clic)"
+                            }
                           />
                         </Field>
                       )}
@@ -821,9 +944,125 @@ export function DirectProviderPayment({
                       <CreditCard size={17} />
                       {mpBusy
                         ? "Procesando pago…"
-                        : isSelectedVaultMp
-                          ? `Pagar S/ ${mpRefAmount.toFixed(2)} ahora con Mercado Pago`
-                          : `Pagar ${money(bill.remaining_cents)} ahora (1 clic)`}
+                        : isSelectedVaultCulqi
+                          ? `Pagar ${money(bill.remaining_cents)} ahora con Culqi (1 clic · sin CVV)`
+                          : isSelectedVaultMp
+                            ? `Pagar S/ ${mpRefAmount.toFixed(2)} ahora con Mercado Pago`
+                            : `Pagar ${money(bill.remaining_cents)} ahora (1 clic)`}
+                    </button>
+                  </form>
+                ) : culqiStatus?.configured ? (
+                  <form
+                    onSubmit={handleNewCulqiCardPay}
+                    className="vault-checkout-form"
+                  >
+                    <div className="vault-checkout-head">
+                      <span className="badge green">
+                        <Zap size={13} /> Pago directo con tarjeta · Culqi Perú
+                      </span>
+                      {culqiStatus.mode === "sandbox" ? (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={mpBusy}
+                          onClick={() => {
+                            setNewCardNumber("4111 1111 1111 1111");
+                            setNewCardHolder("Gerente Luciana");
+                            setNewCardExpiry("09/29");
+                            setNewCardCvv("123");
+                            setError("");
+                          }}
+                        >
+                          Rellenar Visa prueba Culqi
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="autofill-inputs-grid">
+                      <Field label="Número de tarjeta">
+                        <input
+                          value={newCardNumber}
+                          onChange={(e) => {
+                            const d = e.target.value
+                              .replace(/\D/g, "")
+                              .slice(0, 16);
+                            setNewCardNumber(
+                              d.replace(/(.{4})/g, "$1 ").trim(),
+                            );
+                          }}
+                          placeholder="4111 1111 1111 1111"
+                          inputMode="numeric"
+                          required
+                          disabled={mpBusy}
+                        />
+                      </Field>
+                      <Field label="Titular de la tarjeta">
+                        <input
+                          value={newCardHolder}
+                          onChange={(e) => setNewCardHolder(e.target.value)}
+                          placeholder="Nombre y apellido"
+                          required
+                          disabled={mpBusy}
+                        />
+                      </Field>
+                      <Field label="Vencimiento (MM/AA)">
+                        <input
+                          value={newCardExpiry}
+                          onChange={(e) => {
+                            const d = e.target.value
+                              .replace(/\D/g, "")
+                              .slice(0, 4);
+                            setNewCardExpiry(
+                              d.length <= 2
+                                ? d
+                                : `${d.slice(0, 2)}/${d.slice(2)}`,
+                            );
+                          }}
+                          placeholder="09/29"
+                          pattern="(0[1-9]|1[0-2])/[0-9]{2}"
+                          maxLength={5}
+                          inputMode="numeric"
+                          required
+                          disabled={mpBusy}
+                        />
+                      </Field>
+                      <Field label="CVV">
+                        <input
+                          type="password"
+                          value={newCardCvv}
+                          onChange={(e) =>
+                            setNewCardCvv(
+                              e.target.value.replace(/\D/g, "").slice(0, 4),
+                            )
+                          }
+                          placeholder="123"
+                          inputMode="numeric"
+                          minLength={3}
+                          maxLength={4}
+                          required
+                          disabled={mpBusy}
+                        />
+                      </Field>
+                      <Field label="Correo del comprobante">
+                        <input
+                          type="email"
+                          value={payerEmail}
+                          onChange={(e) => setPayerEmail(e.target.value)}
+                          placeholder="pagos@luciana.pe"
+                          required
+                          disabled={mpBusy}
+                        />
+                      </Field>
+                    </div>
+                    <FormError message={error} />
+                    <button
+                      type="submit"
+                      className="button mp-pay-button"
+                      disabled={mpBusy}
+                    >
+                      <CreditCard size={17} />
+                      {mpBusy
+                        ? "Procesando cobro en Culqi…"
+                        : `Pagar ${money(bill.remaining_cents)} ahora con Culqi`}
                     </button>
                   </form>
                 ) : (

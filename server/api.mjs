@@ -51,6 +51,15 @@ import {
 } from "./email.mjs";
 import { dispatchDueTodayPush } from "./web-push.mjs";
 import {
+  getCulqiStatus,
+  saveCulqiCardInput,
+  saveCardToCulqiVault,
+  chargeCulqiSavedCardInput,
+  chargeCulqiTokenInput,
+  chargeCulqiSource,
+  removeCardFromCulqiVault,
+} from "./culqi.mjs";
+import {
   createPaymentInput,
   createCheckoutPreference,
   fetchMercadoPagoPayment,
@@ -231,6 +240,9 @@ export async function handleRequest(request, env, ctx = null) {
       if (path === "/mercado-pago/status") {
         return json(getMercadoPagoStatus(env));
       }
+      if (path === "/culqi/status") {
+        return json(getCulqiStatus(env));
+      }
       if (path === "/payment-methods") {
         return json(listPaymentMethods(state, user.role));
       }
@@ -359,6 +371,15 @@ export async function handleRequest(request, env, ctx = null) {
       );
       return json(saved, 201);
     }
+    if (path === "/culqi/cards" && method === "POST") {
+      owner(session);
+      const data = saveCulqiCardInput.parse(input);
+      const vaultCard = await saveCardToCulqiVault(env, data);
+      const saved = await mutateState(env.DB, (state) =>
+        saveVaultPaymentMethod(state, vaultCard, user, addAudit),
+      );
+      return json(saved, 201);
+    }
     if (pmMatch && method === "DELETE") {
       owner(session);
       const res = await mutateState(env.DB, (state) =>
@@ -370,6 +391,9 @@ export async function handleRequest(request, env, ctx = null) {
           res.removed.mp_customer_id,
           res.removed.mp_card_id,
         );
+      }
+      if (res.removed?.culqi_card_id) {
+        await removeCardFromCulqiVault(env, res.removed.culqi_card_id);
       }
       return json({ ok: true });
     }
@@ -1019,6 +1043,227 @@ export async function handleRequest(request, env, ctx = null) {
             receipt_id,
             method_label: methodLabel,
             charged_pen: chargedAmount,
+          };
+        });
+        return json(saved, 201);
+      } catch (err) {
+        await env.BUCKET.delete(key);
+        throw err;
+      }
+    }
+    if (method === "POST" && path === "/culqi/pagar-tarjeta-guardada") {
+      const data = chargeCulqiSavedCardInput.parse(input);
+      const { state: previewState } = await readState(env.DB);
+      const previewBill = findBill(previewState, data.bill_id);
+      const previewSupplier = previewState.suppliers.find(
+        (s) => s.id === previewBill.supplier_id,
+      );
+      const category = previewBill.category || previewSupplier?.category;
+      if (category !== "Proveedores") {
+        fail(
+          "El pago directo desde el sistema está disponible únicamente para deudas de Proveedores.",
+          403,
+        );
+      }
+      const rem = Math.max(
+        0,
+        (previewBill.amount_cents || 0) - previewBill.paid_cents,
+      );
+      assertPayable(previewBill, rem);
+      const methods = ensurePaymentMethods(previewState);
+      const savedCard = methods.find(
+        (m) =>
+          m.id === data.saved_method_id &&
+          m.active &&
+          m.type === "card" &&
+          m.culqi_vault &&
+          m.culqi_card_id,
+      );
+      if (!savedCard) {
+        fail(
+          "La tarjeta guardada en bóveda Culqi no existe o está inactiva.",
+          404,
+        );
+      }
+      const chargeEmail =
+        data.payer_email || savedCard.culqi_payer_email || "pagos@luciana.pe";
+      const charge = await chargeCulqiSource(env, {
+        source_id: savedCard.culqi_card_id,
+        amount_cents: rem,
+        email: chargeEmail,
+        description: `${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
+      });
+      const operation = `CULQI-${charge.reference_code}`;
+      const methodLabel = `${savedCard.label} (Bóveda Culqi 1 clic · •••• ${savedCard.last4})`;
+      const paymentDate = today();
+      const voucherBytes = await createDirectPaymentVoucher({
+        billTitle: previewBill.title,
+        supplier: previewSupplier?.name || "Proveedor",
+        category,
+        amountCents: rem,
+        methodLabel,
+        operation,
+        paymentDate,
+        actor,
+      });
+      const voucherName = `comprobante-culqi-${charge.id}.pdf`;
+      const key = `direct-vouchers/${randomUUID()}.pdf`;
+      await env.BUCKET.put(key, voucherBytes, {
+        httpMetadata: { contentType: "application/pdf" },
+      });
+      try {
+        const saved = await mutateState(env.DB, (s) => {
+          const bill = findBill(s, data.bill_id);
+          const supplier = s.suppliers.find((x) => x.id === bill.supplier_id);
+          assertPayable(bill, rem);
+          const receipt_id = s.next.receipts++;
+          s.receipts.push({
+            id: receipt_id,
+            key,
+            name: voucherName,
+            mime: "application/pdf",
+          });
+          s.payments.push({
+            id: s.next.payments++,
+            bill_id: data.bill_id,
+            amount_cents: rem,
+            method: `${savedCard.provider} ${savedCard.card_type || ""} (Culqi)`.trim(),
+            funding_source: "other_funds",
+            kind: "recorded",
+            direct_payment: true,
+            payment_method_label: methodLabel,
+            payment_date: paymentDate,
+            operation,
+            cash_holder_id: null,
+            receipt_id,
+            receipt_name: voucherName,
+            actor,
+            actor_id: user.id,
+            destination: {
+              supplier: supplier?.name || "Proveedor",
+              reference: bill.service_reference || supplier?.reference || "",
+            },
+            review_status: user.role === "owner" ? "verified" : "pending",
+            review_revision: 0,
+            review_events: [],
+            created_at: new Date().toISOString(),
+          });
+          bill.paid_cents += rem;
+          addAudit(
+            s,
+            actor,
+            "Pago 1 clic Bóveda Culqi (sin CVV)",
+            `${bill.title} · S/ ${(rem / 100).toFixed(2)} · ${methodLabel} · ${operation}`,
+          );
+          return {
+            ok: true,
+            status: "approved",
+            charge_id: charge.id,
+            operation,
+            receipt_id,
+            method_label: methodLabel,
+          };
+        });
+        return json(saved, 201);
+      } catch (err) {
+        await env.BUCKET.delete(key);
+        throw err;
+      }
+    }
+    if (method === "POST" && path === "/culqi/pagar-token") {
+      const data = chargeCulqiTokenInput.parse(input);
+      const { state: previewState } = await readState(env.DB);
+      const previewBill = findBill(previewState, data.bill_id);
+      const previewSupplier = previewState.suppliers.find(
+        (s) => s.id === previewBill.supplier_id,
+      );
+      const category = previewBill.category || previewSupplier?.category;
+      if (category !== "Proveedores") {
+        fail(
+          "El pago directo desde el sistema está disponible únicamente para deudas de Proveedores.",
+          403,
+        );
+      }
+      const rem = Math.max(
+        0,
+        (previewBill.amount_cents || 0) - previewBill.paid_cents,
+      );
+      assertPayable(previewBill, rem);
+      const charge = await chargeCulqiSource(env, {
+        source_id: data.token_id,
+        amount_cents: rem,
+        email: data.email,
+        description: `${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
+      });
+      const operation = `CULQI-${charge.reference_code}`;
+      const methodLabel = `Culqi (${charge.brand} •••• ${charge.last4})`;
+      const paymentDate = today();
+      const voucherBytes = await createDirectPaymentVoucher({
+        billTitle: previewBill.title,
+        supplier: previewSupplier?.name || "Proveedor",
+        category,
+        amountCents: rem,
+        methodLabel,
+        operation,
+        paymentDate,
+        actor,
+      });
+      const voucherName = `comprobante-culqi-${charge.id}.pdf`;
+      const key = `direct-vouchers/${randomUUID()}.pdf`;
+      await env.BUCKET.put(key, voucherBytes, {
+        httpMetadata: { contentType: "application/pdf" },
+      });
+      try {
+        const saved = await mutateState(env.DB, (s) => {
+          const bill = findBill(s, data.bill_id);
+          const supplier = s.suppliers.find((x) => x.id === bill.supplier_id);
+          assertPayable(bill, rem);
+          const receipt_id = s.next.receipts++;
+          s.receipts.push({
+            id: receipt_id,
+            key,
+            name: voucherName,
+            mime: "application/pdf",
+          });
+          s.payments.push({
+            id: s.next.payments++,
+            bill_id: data.bill_id,
+            amount_cents: rem,
+            method: `${charge.brand} (Culqi)`,
+            funding_source: "other_funds",
+            kind: "recorded",
+            direct_payment: true,
+            payment_method_label: methodLabel,
+            payment_date: paymentDate,
+            operation,
+            cash_holder_id: null,
+            receipt_id,
+            receipt_name: voucherName,
+            actor,
+            actor_id: user.id,
+            destination: {
+              supplier: supplier?.name || "Proveedor",
+              reference: bill.service_reference || supplier?.reference || "",
+            },
+            review_status: user.role === "owner" ? "verified" : "pending",
+            review_revision: 0,
+            review_events: [],
+            created_at: new Date().toISOString(),
+          });
+          bill.paid_cents += rem;
+          addAudit(
+            s,
+            actor,
+            "Pago directo Culqi",
+            `${bill.title} · S/ ${(rem / 100).toFixed(2)} · ${methodLabel} · ${operation}`,
+          );
+          return {
+            ok: true,
+            status: "approved",
+            charge_id: charge.id,
+            operation,
+            receipt_id,
+            method_label: methodLabel,
           };
         });
         return json(saved, 201);

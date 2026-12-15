@@ -184,8 +184,8 @@ export function saveVaultPaymentMethod(state, vaultCard, user, addAudit) {
   const existing = methods.find(
     (m) =>
       m.type === "card" &&
-      m.mp_card_id &&
-      m.mp_card_id === vaultCard.mp_card_id,
+      ((vaultCard.mp_card_id && m.mp_card_id === vaultCard.mp_card_id) ||
+        (vaultCard.culqi_card_id && m.culqi_card_id === vaultCard.culqi_card_id)),
   );
   const makeDefault =
     vaultCard.is_default || !methods.some((m) => m.active && m.is_default);

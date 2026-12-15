@@ -158,6 +158,11 @@ export type PaymentMethodConfig = {
   mp_doc_type?: string;
   mp_doc_number?: string;
   mp_security_code_length?: number;
+  culqi_vault?: boolean;
+  culqi_customer_id?: string;
+  culqi_card_id?: string;
+  culqi_issuer_name?: string;
+  culqi_payer_email?: string;
 };
 
 export type EmailReportRecord = {
