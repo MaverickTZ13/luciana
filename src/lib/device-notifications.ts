@@ -284,9 +284,7 @@ export async function notifyDueTodayOnDevice(
         body: `${b.supplier} · ${amount} · Vence hoy (${today})`,
         icon: "/favicon.svg",
         badge: "/favicon.svg",
-        tag: options.force
-          ? `luciana-due-${Date.now()}`
-          : `luciana-due-today-${today}-${b.id}`,
+        tag: "luciana-due-today",
         requireInteraction: true,
         data: { url: `/?bill=${b.id}` },
       });
@@ -302,9 +300,7 @@ export async function notifyDueTodayOnDevice(
           body: `${preview}${bills.length > 3 ? "…" : ""} · Pendiente S/ ${(total / 100).toFixed(2)}`,
           icon: "/favicon.svg",
           badge: "/favicon.svg",
-          tag: options.force
-            ? `luciana-due-${Date.now()}`
-            : `luciana-due-today-${today}`,
+          tag: "luciana-due-today",
           requireInteraction: true,
           data: { url: `/?bill=${bills[0].id}` },
         },
@@ -326,9 +322,7 @@ export async function notifyDueTodayOnDevice(
     const n = new Notification(title, {
       body,
       icon: "/favicon.svg",
-      tag: options.force
-        ? `luciana-test-${Date.now()}`
-        : `luciana-due-today-${today}`,
+      tag: "luciana-due-today",
     });
     n.onclick = () => {
       window.focus();

@@ -181,7 +181,8 @@ export async function sendWebPush(subscription, payloadObject, vapid) {
       Authorization: authorization,
       "Content-Encoding": "aes128gcm",
       "Content-Type": "application/octet-stream",
-      TTL: "86400",
+      TTL: "300",
+      Topic: "luciana-due-today",
       Urgency: "high",
     },
     body,
@@ -195,13 +196,13 @@ export async function sendWebPush(subscription, payloadObject, vapid) {
   };
 }
 
-export function buildDueTodayPushPayload(dueTodayBills, date, { uniqueTag = false } = {}) {
-  const suffix = uniqueTag ? `-${Date.now()}` : "";
+export function buildDueTodayPushPayload(dueTodayBills, date) {
   if (!dueTodayBills.length) {
     return {
       title: "Luciana · Recordatorio de prueba",
       body: `Tus notificaciones en segundo plano están activas (${date}).`,
-      tag: `luciana-test-${Date.now()}`,
+      tag: "luciana-due-today",
+      date,
       url: "/",
     };
   }
@@ -214,7 +215,8 @@ export function buildDueTodayPushPayload(dueTodayBills, date, { uniqueTag = fals
     return {
       title: `Deuda vence hoy: ${b.title}`,
       body: `${b.supplier} · ${amount} · Vence hoy (${date})`,
-      tag: `luciana-due-today-${date}-${b.id}${suffix}`,
+      tag: "luciana-due-today",
+      date,
       url: `/?bill=${b.id}`,
     };
   }
@@ -226,7 +228,8 @@ export function buildDueTodayPushPayload(dueTodayBills, date, { uniqueTag = fals
   return {
     title: `Luciana · ${dueTodayBills.length} deudas vencen hoy`,
     body: `${preview}${dueTodayBills.length > 3 ? "…" : ""} · Pendiente S/ ${(total / 100).toFixed(2)}`,
-    tag: `luciana-due-today-${date}${suffix}`,
+    tag: "luciana-due-today",
+    date,
     url: `/?bill=${dueTodayBills[0].id}`,
   };
 }
@@ -314,7 +317,7 @@ export async function dispatchDueTodayPush(
     };
   }
 
-  const payload = buildDueTodayPushPayload(dueToday, date, { uniqueTag: true });
+  const payload = buildDueTodayPushPayload(dueToday, date);
   const expiredEndpoints = new Set();
   const sentEndpoints = new Set();
   let sent = 0;

@@ -94,7 +94,7 @@ self.addEventListener("push", (event) => {
       body,
       icon: "/favicon.svg",
       badge: "/favicon.svg",
-      tag: data.tag || `luciana-push-${Date.now()}`,
+      tag: "luciana-due-today",
       renotify: true,
       requireInteraction: true,
       vibrate: [200, 100, 200],
