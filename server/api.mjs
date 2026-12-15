@@ -196,7 +196,12 @@ export async function handleRequest(request, env, ctx = null) {
         return json(
           user.role === "owner"
             ? queue
-            : queue.filter((p) => !p.actor_id || p.actor_id === user.id),
+            : queue.filter(
+                (p) =>
+                  p.review_status === "observed" ||
+                  !p.actor_id ||
+                  p.actor_id === user.id,
+              ),
         );
       }
       if (path === "/reports") {

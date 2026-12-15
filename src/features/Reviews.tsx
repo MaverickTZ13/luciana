@@ -49,9 +49,7 @@ export function ReviewCard({
     [note, setNote] = useState("");
   useModalLock(busy);
   const status = p.review_status || "pending";
-  const canCorrect =
-    status === "observed" &&
-    (user.role === "owner" || !p.actor_id || p.actor_id === user.id);
+  const canCorrect = status === "observed" && user.role === "assistant";
   async function review(next: "verified" | "observed") {
     setBusy(true);
     setError("");
@@ -195,6 +193,11 @@ export function ReviewCard({
             <p className="muted">
               Pendiente de revisión. Solo el <strong>Gerente</strong> puede
               validar u observar este voucher.
+            </p>
+          ) : status === "observed" && user.role === "owner" ? (
+            <p className="muted">
+              Observación enviada a la <strong>Asistente</strong>. Esperando que
+              suba el comprobante corregido para volver a validarlo.
             </p>
           ) : null}
           {canCorrect ? (

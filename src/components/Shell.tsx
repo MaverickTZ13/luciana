@@ -14,7 +14,12 @@ import { Brand } from "./ui";
 import type { User } from "../types";
 export const nav = [
   { id: "summary", label: "Deudas del mes", icon: House },
-  { id: "reviews", label: "Validar vouchers", icon: ShieldCheck, ownerOnly: true },
+  {
+    id: "reviews",
+    label: "Validar vouchers",
+    assistantLabel: "Vouchers observados",
+    icon: ShieldCheck,
+  },
   { id: "cards", label: "Tarjetas y billeteras", icon: CreditCard, ownerOnly: true },
   { id: "loans", label: "Préstamos", icon: Landmark },
   { id: "cash", label: "Control de efectivo", icon: Banknote },
@@ -22,7 +27,15 @@ export const nav = [
   { id: "settings", label: "Configuración", icon: Settings },
 ];
 export function navigation(user: User) {
-  return nav.filter((item) => !item.ownerOnly || user.role === "owner");
+  return nav
+    .filter((item) => !item.ownerOnly || user.role === "owner")
+    .map((item) => ({
+      ...item,
+      label:
+        user.role === "assistant" && item.assistantLabel
+          ? item.assistantLabel
+          : item.label,
+    }));
 }
 export function Shell({
   user,

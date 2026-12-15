@@ -72,9 +72,9 @@ export function assertCorrection(payment, revision, user) {
   checkRevision(payment, revision);
   if (reviewStatus(payment) !== "observed")
     fail("Solo se corrigen comprobantes observados.");
-  if (user.role !== "owner" && payment.actor_id && payment.actor_id !== user.id)
+  if (user.role === "owner")
     fail(
-      "Solo quien registró el abono o el propietario puede corregirlo.",
+      "Los comprobantes observados deben ser corregidos por la asistente, no por el gerente.",
       403,
     );
 }

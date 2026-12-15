@@ -159,9 +159,7 @@ export function App() {
       const [d, s, r] = await Promise.all([
         api<Dashboard>(`/dashboard?month=${month}`),
         api<Supplier[]>("/suppliers"),
-        user.role === "owner"
-          ? api<Review[]>(`/reviews?month=${month}`).catch(() => [])
-          : Promise.resolve([] as Review[]),
+        api<Review[]>(`/reviews?month=${month}`).catch(() => []),
       ]);
       if (version !== requestVersion.current) return;
       setData(d);
@@ -342,8 +340,11 @@ export function App() {
       user={user}
       page={page}
       pendingReviews={
-        reviews.filter((r) => (r.review_status || "pending") === "pending")
-          .length
+        reviews.filter(
+          (r) =>
+            (r.review_status || "pending") ===
+            (user.role === "owner" ? "pending" : "observed"),
+        ).length
       }
       onNavigate={onNavigate}
       onLogout={() => {
@@ -532,7 +533,7 @@ export function App() {
           onEnableDeviceNotifications={() => void handleEnableDeviceNotifications()}
         />
       ) : null}
-      {data && page === "reviews" && user.role === "owner" ? (
+      {data && page === "reviews" ? (
         <Reviews
           items={reviews}
           user={user}
