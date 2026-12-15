@@ -274,6 +274,13 @@ export async function notifyDueTodayOnDevice(
       : null);
 
   if (swReady?.showNotification) {
+    // Close any previous Luciana toast first so Windows always pops up a fresh visible banner without stacking.
+    try {
+      const existing = await swReady.getNotifications({ tag: "luciana-due-today" });
+      for (const n of existing) n.close();
+    } catch {
+      // ignore
+    }
     if (bills.length === 1) {
       const b = bills[0];
       const amount =

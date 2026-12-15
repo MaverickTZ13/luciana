@@ -514,10 +514,9 @@ export async function handleRequest(request, env, ctx = null) {
           };
         }
         const lastSent = Number(state.push_last_sent_at || 0);
-        // On app entry: allow unless an alert was literally just sent (< 60s ago).
+        // On app entry: ALWAYS allow immediately and reset the 10-minute clock.
         // On periodic tick: allow ONLY if >= 10 full minutes have passed.
-        const minGap = isEntry ? 60 * 1000 : TEN_MIN;
-        if (lastSent > 0 && now - lastSent < minGap) {
+        if (!isEntry && lastSent > 0 && now - lastSent < TEN_MIN) {
           return {
             ok: true,
             allowed: false,
