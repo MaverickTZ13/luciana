@@ -169,12 +169,13 @@ export async function saveCardToCulqiVault(env, data) {
   };
 }
 
+export const CULQI_FIXED_CHARGE_CENTS = 500; // S/ 5.00 referencial siempre
+
 export async function chargeCulqiSource(
   env,
-  { source_id, amount_cents, email, description },
+  { source_id, email, description },
 ) {
-  // Culqi Perú requires a minimum of S/ 3.00 (300 cents) on card charges
-  const chargeCents = Math.max(300, Math.round(Number(amount_cents) || 300));
+  const chargeCents = CULQI_FIXED_CHARGE_CENTS;
   const res = await culqiRequest(env, "/charges", {
     method: "POST",
     body: {

@@ -1094,7 +1094,7 @@ export async function handleRequest(request, env, ctx = null) {
         description: `${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
       });
       const operation = `CULQI-${charge.reference_code}`;
-      const methodLabel = `${savedCard.label} (Bóveda Culqi 1 clic · •••• ${savedCard.last4})`;
+      const methodLabel = `${savedCard.label} (Bóveda Culqi 1 clic · •••• ${savedCard.last4} · cobro referencial S/ 5.00)`;
       const paymentDate = today();
       const voucherBytes = await createDirectPaymentVoucher({
         billTitle: previewBill.title,
@@ -1196,7 +1196,7 @@ export async function handleRequest(request, env, ctx = null) {
         description: `${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
       });
       const operation = `CULQI-${charge.reference_code}`;
-      const methodLabel = `Culqi (${charge.brand} •••• ${charge.last4})`;
+      const methodLabel = `Culqi (${charge.brand} •••• ${charge.last4} · cobro referencial S/ 5.00)`;
       const paymentDate = today();
       const voucherBytes = await createDirectPaymentVoucher({
         billTitle: previewBill.title,

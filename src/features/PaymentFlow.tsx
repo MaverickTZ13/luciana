@@ -493,14 +493,14 @@ export function DirectProviderPayment({
         {isSelectedVaultCulqi || (useNewCardBrick && culqiStatus?.configured) ? (
           <div className="mp-inline-top">
             <small className="muted">
-              Cobro directo vía{" "}
+              Cobro referencial fijo de <strong>S/ 5.00</strong> vía{" "}
               <strong>
                 Culqi Perú ({culqiStatus?.mode === "production" ? "Producción" : "Integración"})
               </strong>{" "}
               para liquidar <strong>{money(bill.remaining_cents)}</strong> sin salir de Luciana:
             </small>
             <span className="badge green">
-              {isSelectedVaultCulqi ? "Bóveda Culqi · 1 clic sin CVV" : "Culqi API v2 · PEN"}
+              {isSelectedVaultCulqi ? "Bóveda Culqi · S/ 5.00 · 1 clic sin CVV" : "Culqi API v2 · S/ 5.00"}
             </span>
           </div>
         ) : (
@@ -597,7 +597,7 @@ export function DirectProviderPayment({
                       </span>
                       <span className="badge">
                         {isSelectedVaultCulqi
-                          ? `Bóveda Culqi · ${money(bill.remaining_cents)}`
+                          ? "Bóveda Culqi · Cobro S/ 5.00"
                           : isSelectedVaultMp
                             ? `Cobro real MP · S/ ${mpRefAmount.toFixed(2)}`
                             : `Pago directo · ${money(bill.remaining_cents)}`}
@@ -691,7 +691,7 @@ export function DirectProviderPayment({
                       {mpBusy
                         ? "Procesando pago…"
                         : isSelectedVaultCulqi
-                          ? `Pagar ${money(bill.remaining_cents)} ahora con Culqi (1 clic · sin CVV)`
+                          ? "Pagar S/ 5.00 ahora con Culqi (1 clic · sin CVV)"
                           : isSelectedVaultMp
                             ? `Pagar S/ ${mpRefAmount.toFixed(2)} ahora con Mercado Pago`
                             : `Pagar ${money(bill.remaining_cents)} ahora (1 clic)`}
@@ -808,7 +808,7 @@ export function DirectProviderPayment({
                       <CreditCard size={17} />
                       {mpBusy
                         ? "Procesando cobro en Culqi…"
-                        : `Pagar ${money(bill.remaining_cents)} ahora con Culqi`}
+                        : "Pagar S/ 5.00 ahora con Culqi"}
                     </button>
                   </form>
                 ) : (
