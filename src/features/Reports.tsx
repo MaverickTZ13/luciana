@@ -652,8 +652,18 @@ function MonthDetailCharts({
   onSelectBill: (id: number) => void;
 }) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "unpaid">(
+    "all",
+  );
 
-  const sortedBills = [...bills].sort(
+  const visibleBills = bills.filter((b) =>
+    statusFilter === "paid"
+      ? b.status === "Pagado"
+      : statusFilter === "unpaid"
+        ? b.status !== "Pagado"
+        : true,
+  );
+  const sortedBills = [...visibleBills].sort(
     (a, b) => (b.amount_cents || 0) - (a.amount_cents || 0) || a.id - b.id,
   );
   const maxBill = Math.max(...sortedBills.map((b) => b.amount_cents || 0), 1);
@@ -662,7 +672,7 @@ function MonthDetailCharts({
     string,
     { category: string; total: number; paid: number; pending: number; overdue: number; count: number }
   >();
-  for (const b of bills) {
+  for (const b of visibleBills) {
     const key = b.category || "Otros";
     const entry = byCategoryMap.get(key) || {
       category: key,
@@ -686,6 +696,7 @@ function MonthDetailCharts({
   const totalCents = bills.reduce((s, b) => s + (b.amount_cents || 0), 0);
   const paidCents = bills.reduce((s, b) => s + (b.paid_cents || 0), 0);
   const paidCount = bills.filter((b) => b.status === "Pagado").length;
+  const unpaidCount = bills.length - paidCount;
   const overdueBills = bills.filter((b) => b.status === "Vencido");
   const overdueCents = overdueBills.reduce(
     (s, b) => s + (b.remaining_cents || 0),
@@ -709,222 +720,200 @@ function MonthDetailCharts({
     totalCents > 0 ? Math.round((currentPendingCents / denom) * 100) : 0;
   const overduePct =
     totalCents > 0 ? Math.round((overdueCents / denom) * 100) : 0;
-  const maxStatusCents = Math.max(
-    paidCents,
-    currentPendingCents,
-    overdueCents,
-    1,
-  );
-  const statusBars = [
-    {
-      key: "paid",
-      label: "Pagado",
-      cents: paidCents,
-      pct: paidPct,
-      count: paidCount,
-      tone: "paid",
-    },
-    {
-      key: "pending",
-      label: "Pendiente",
-      cents: currentPendingCents,
-      pct: pendingPct,
-      count: pendingBills.length,
-      tone: "pending",
-    },
-    {
-      key: "overdue",
-      label: "Vencido",
-      cents: overdueCents,
-      pct: overduePct,
-      count: overdueBills.length,
-      tone: "overdue",
-    },
-  ];
 
   return (
-    <div className="month-detail-charts-grid">
+    <div className="month-detail-single-chart">
       <div className="month-chart-card">
         <div className="month-chart-head">
           <div>
-            <h3>Gráfico de deudas · {monthLabel}</h3>
+            <h3>Gráfico de deudas (Pagadas y no pagadas) · {monthLabel}</h3>
             <small className="muted">
               {chartMode === "debt"
                 ? "Haz clic en cualquier barra para abrir el detalle y voucher de esa deuda."
                 : "Haz clic en una categoría para filtrar la tabla inferior."}
             </small>
           </div>
-          <div className="chart-mode-pills" role="group" aria-label="Agrupación del gráfico mensual">
-            <button
-              type="button"
-              className={`chart-pill ${chartMode === "debt" ? "active" : ""}`}
-              onClick={() => onChangeMode("debt")}
-            >
-              Por deuda
-            </button>
-            <button
-              type="button"
-              className={`chart-pill ${chartMode === "category" ? "active" : ""}`}
-              onClick={() => onChangeMode("category")}
-            >
-              Por categoría
-            </button>
+          <div className="unified-chart-controls">
+            <div className="chart-mode-pills" role="group" aria-label="Filtrar pagadas y no pagadas">
+              <button
+                type="button"
+                className={`chart-pill ${statusFilter === "all" ? "active" : ""}`}
+                onClick={() => setStatusFilter("all")}
+              >
+                Todas ({bills.length})
+              </button>
+              <button
+                type="button"
+                className={`chart-pill ${statusFilter === "paid" ? "active" : ""}`}
+                onClick={() => setStatusFilter("paid")}
+              >
+                Pagadas ({paidCount})
+              </button>
+              <button
+                type="button"
+                className={`chart-pill ${statusFilter === "unpaid" ? "active" : ""}`}
+                onClick={() => setStatusFilter("unpaid")}
+              >
+                No pagadas ({unpaidCount})
+              </button>
+            </div>
+            <div className="chart-mode-pills" role="group" aria-label="Agrupación del gráfico mensual">
+              <button
+                type="button"
+                className={`chart-pill ${chartMode === "debt" ? "active" : ""}`}
+                onClick={() => onChangeMode("debt")}
+              >
+                Por deuda
+              </button>
+              <button
+                type="button"
+                className={`chart-pill ${chartMode === "category" ? "active" : ""}`}
+                onClick={() => onChangeMode("category")}
+              >
+                Por categoría
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="hbar-list" role="list">
-          {chartMode === "debt"
-            ? sortedBills.map((b) => {
-                const total = b.amount_cents || 0;
-                const widthPct = total > 0 ? Math.max(4, (total / maxBill) * 100) : 2;
-                const paidInner = total > 0 ? (b.paid_cents / total) * 100 : 0;
-                const remInner = Math.max(0, 100 - paidInner);
-                const key = `b-${b.id}`;
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    role="listitem"
-                    className={`hbar-row ${hoveredKey === key ? "hovered" : ""}`}
-                    onMouseEnter={() => setHoveredKey(key)}
-                    onMouseLeave={() => setHoveredKey(null)}
-                    onClick={() => onSelectBill(b.id)}
-                  >
-                    <div className="hbar-row-top">
-                      <strong>
-                        {b.title} <small>· {b.supplier}</small>
-                      </strong>
-                      <span>
-                        {money(b.amount_cents)}{" "}
-                        <small className="hbar-status">({b.status})</small>
-                      </span>
-                    </div>
-                    <div className="hbar-track">
-                      <div className="hbar-fill-wrap" style={{ width: `${widthPct}%` }}>
-                        {paidInner > 0 ? (
-                          <span
-                            className="hbar-seg paid"
-                            style={{ width: `${paidInner}%` }}
-                          />
-                        ) : null}
-                        {remInner > 0 ? (
-                          <span
-                            className={`hbar-seg ${b.status === "Vencido" ? "overdue" : "pending"}`}
-                            style={{ width: `${remInner}%` }}
-                          />
-                        ) : null}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })
-            : categoryRows.map((c) => {
-                const widthPct = c.total > 0 ? Math.max(4, (c.total / maxCat) * 100) : 2;
-                const paidInner = c.total > 0 ? (c.paid / c.total) * 100 : 0;
-                const pendingInner = c.total > 0 ? (c.pending / c.total) * 100 : 0;
-                const overdueInner = c.total > 0 ? (c.overdue / c.total) * 100 : 0;
-                const active = selectedCategory === c.category;
-                const key = `c-${c.category}`;
-                return (
-                  <button
-                    key={c.category}
-                    type="button"
-                    role="listitem"
-                    className={`hbar-row ${hoveredKey === key ? "hovered" : ""} ${active ? "selected" : ""}`}
-                    onMouseEnter={() => setHoveredKey(key)}
-                    onMouseLeave={() => setHoveredKey(null)}
-                    onClick={() => onSelectCategory(c.category)}
-                  >
-                    <div className="hbar-row-top">
-                      <strong>
-                        {c.category} <small>· {c.count} {c.count === 1 ? "deuda" : "deudas"}</small>
-                      </strong>
-                      <span>{money(c.total)}</span>
-                    </div>
-                    <div className="hbar-track">
-                      <div className="hbar-fill-wrap" style={{ width: `${widthPct}%` }}>
-                        {paidInner > 0 ? (
-                          <span className="hbar-seg paid" style={{ width: `${paidInner}%` }} />
-                        ) : null}
-                        {pendingInner > 0 ? (
-                          <span className="hbar-seg pending" style={{ width: `${pendingInner}%` }} />
-                        ) : null}
-                        {overdueInner > 0 ? (
-                          <span className="hbar-seg overdue" style={{ width: `${overdueInner}%` }} />
-                        ) : null}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-        </div>
-
-        <div className="chart-legend">
-          <span>
-            <i className="legend-dot paid" /> Pagado
-          </span>
-          <span>
-            <i className="legend-dot pending" /> Pendiente
-          </span>
-          <span>
-            <i className="legend-dot overdue" /> Vencido
-          </span>
-        </div>
-      </div>
-
-      <div className="month-donut-card month-status-bars-card">
-        <div className="month-status-bars-head">
-          <h3>Estado del mes</h3>
-          <span className="badge green">{paidPct}% pagado</span>
-        </div>
         <div
-          className="status-vbars"
-          role="img"
-          aria-label={`Gráfico de barras de estado de ${monthLabel}: Pagado ${money(paidCents)}, Pendiente ${money(currentPendingCents)}, Vencido ${money(overdueCents)}`}
+          className="month-integrated-summary"
+          aria-label={`Resumen de ${monthLabel}: ${paidPct}% pagado`}
         >
-          {statusBars.map((bar) => {
-            const heightPct =
-              bar.cents > 0
-                ? Math.max(10, Math.round((bar.cents / maxStatusCents) * 100))
-                : 3;
-            return (
-              <div key={bar.key} className="status-vbar-col">
-                <span className="status-vbar-val">{money(bar.cents)}</span>
-                <div className="status-vbar-track">
-                  <div
-                    className={`status-vbar-fill ${bar.tone}`}
-                    style={{ height: `${heightPct}%` }}
-                    title={`${bar.label}: ${money(bar.cents)} (${bar.pct}%)`}
-                  />
-                </div>
-                <strong className="status-vbar-label">{bar.label}</strong>
-                <small className="status-vbar-sub">
-                  {bar.pct}% · {bar.count} {bar.count === 1 ? "deuda" : "deudas"}
-                </small>
-              </div>
-            );
-          })}
+          <div className="month-integrated-bar">
+            {paidPct > 0 ? (
+              <span
+                className="hbar-seg paid"
+                style={{ width: `${paidPct}%` }}
+                title={`Pagado: ${money(paidCents)} (${paidPct}%)`}
+              />
+            ) : null}
+            {pendingPct > 0 ? (
+              <span
+                className="hbar-seg pending"
+                style={{ width: `${pendingPct}%` }}
+                title={`Pendiente: ${money(currentPendingCents)} (${pendingPct}%)`}
+              />
+            ) : null}
+            {overduePct > 0 ? (
+              <span
+                className="hbar-seg overdue"
+                style={{ width: `${overduePct}%` }}
+                title={`Vencido: ${money(overdueCents)} (${overduePct}%)`}
+              />
+            ) : null}
+          </div>
+          <div className="month-integrated-stats">
+            <span>
+              <i className="legend-dot paid" /> <strong>Pagado:</strong>{" "}
+              {money(paidCents)} ({paidPct}% · {paidCount})
+            </span>
+            <span>
+              <i className="legend-dot pending" /> <strong>Pendiente:</strong>{" "}
+              {money(currentPendingCents)} ({pendingPct}% · {pendingBills.length})
+            </span>
+            <span>
+              <i className="legend-dot overdue" /> <strong>Vencido:</strong>{" "}
+              {money(overdueCents)} ({overduePct}% · {overdueBills.length})
+            </span>
+          </div>
         </div>
-        <dl className="donut-stats">
-          <div>
-            <dt>
-              <i className="legend-dot paid" /> Pagado
-            </dt>
-            <dd>{money(paidCents)}</dd>
+
+        {visibleBills.length === 0 ? (
+          <Empty text="No hay deudas en este filtro para el mes seleccionado." />
+        ) : (
+          <div className="hbar-list" role="list">
+            {chartMode === "debt"
+              ? sortedBills.map((b) => {
+                  const total = b.amount_cents || 0;
+                  const widthPct = total > 0 ? Math.max(4, (total / maxBill) * 100) : 2;
+                  const paidInner = total > 0 ? (b.paid_cents / total) * 100 : 0;
+                  const remInner = Math.max(0, 100 - paidInner);
+                  const key = `b-${b.id}`;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      role="listitem"
+                      className={`hbar-row ${hoveredKey === key ? "hovered" : ""}`}
+                      onMouseEnter={() => setHoveredKey(key)}
+                      onMouseLeave={() => setHoveredKey(null)}
+                      onClick={() => onSelectBill(b.id)}
+                    >
+                      <div className="hbar-row-top">
+                        <strong>
+                          {b.title} <small>· {b.supplier}</small>
+                        </strong>
+                        <span>
+                          {money(b.amount_cents)}{" "}
+                          <small className="hbar-status">({b.status})</small>
+                        </span>
+                      </div>
+                      <div className="hbar-track">
+                        <div className="hbar-fill-wrap" style={{ width: `${widthPct}%` }}>
+                          {paidInner > 0 ? (
+                            <span
+                              className="hbar-seg paid"
+                              style={{ width: `${paidInner}%` }}
+                            />
+                          ) : null}
+                          {remInner > 0 ? (
+                            <span
+                              className={`hbar-seg ${b.status === "Vencido" ? "overdue" : "pending"}`}
+                              style={{ width: `${remInner}%` }}
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              : categoryRows.map((c) => {
+                  const widthPct = c.total > 0 ? Math.max(4, (c.total / maxCat) * 100) : 2;
+                  const paidInner = c.total > 0 ? (c.paid / c.total) * 100 : 0;
+                  const pendingInner = c.total > 0 ? (c.pending / c.total) * 100 : 0;
+                  const overdueInner = c.total > 0 ? (c.overdue / c.total) * 100 : 0;
+                  const active = selectedCategory === c.category;
+                  const key = `c-${c.category}`;
+                  return (
+                    <button
+                      key={c.category}
+                      type="button"
+                      role="listitem"
+                      className={`hbar-row ${hoveredKey === key ? "hovered" : ""} ${active ? "selected" : ""}`}
+                      onMouseEnter={() => setHoveredKey(key)}
+                      onMouseLeave={() => setHoveredKey(null)}
+                      onClick={() => onSelectCategory(c.category)}
+                    >
+                      <div className="hbar-row-top">
+                        <strong>
+                          {c.category} <small>· {c.count} {c.count === 1 ? "deuda" : "deudas"}</small>
+                        </strong>
+                        <span>
+                          {money(c.total)}{" "}
+                          <small className="hbar-status">
+                            (Pagado {money(c.paid)} · Pend. {money(c.pending + c.overdue)})
+                          </small>
+                        </span>
+                      </div>
+                      <div className="hbar-track">
+                        <div className="hbar-fill-wrap" style={{ width: `${widthPct}%` }}>
+                          {paidInner > 0 ? (
+                            <span className="hbar-seg paid" style={{ width: `${paidInner}%` }} />
+                          ) : null}
+                          {pendingInner > 0 ? (
+                            <span className="hbar-seg pending" style={{ width: `${pendingInner}%` }} />
+                          ) : null}
+                          {overdueInner > 0 ? (
+                            <span className="hbar-seg overdue" style={{ width: `${overdueInner}%` }} />
+                          ) : null}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
           </div>
-          <div>
-            <dt>
-              <i className="legend-dot pending" /> Pendiente
-            </dt>
-            <dd>{money(currentPendingCents)}</dd>
-          </div>
-          <div>
-            <dt>
-              <i className="legend-dot overdue" /> Vencido
-            </dt>
-            <dd>{money(overdueCents)}</dd>
-          </div>
-        </dl>
+        )}
       </div>
     </div>
   );
