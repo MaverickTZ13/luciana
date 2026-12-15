@@ -3616,3 +3616,45 @@ button.role-metric:hover {
   align-items: center;
   gap: 6px;
 }
+
+/* === Nivel 2: Gráfico de barras verticales idéntico al Nivel 1 === */
+.detail-vbar-scroll {
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.detail-vbar-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-height: 250px;
+  padding: 12px 4px 8px;
+}
+.detail-vbar-col {
+  flex: 1 0 78px;
+  max-width: 120px;
+}
+.detail-vbar-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-align: center;
+  line-height: 1.2;
+  font-size: 11px;
+  min-height: 26px;
+}
+.detail-vbar-status.paid {
+  color: var(--green);
+  font-weight: 600;
+}
+.detail-vbar-status.pending {
+  color: #b46918;
+  font-weight: 600;
+}
+.detail-vbar-status.overdue {
+  color: #b9443c;
+  font-weight: 600;
+}
+.bar-segment.overdue {
+  background: linear-gradient(180deg, #d85c54 0%, #b9443c 100%);
+}
