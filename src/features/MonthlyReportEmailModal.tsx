@@ -1,5 +1,13 @@
-import { useEffect, useState } from "react";
-import { Mail, FileText, Download, CheckCircle2, ExternalLink } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Mail,
+  FileText,
+  Download,
+  CheckCircle2,
+  ExternalLink,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 import { Modal, Field, FormError, Submit } from "../components/ui";
 import { api, send, dateTime } from "../lib/api";
 import type { Bill, EmailReportRecord } from "../types";
@@ -43,12 +51,12 @@ export function MonthlyReportEmailModal({
   notify: (message: string) => void;
 }) {
   const initialYear = /^\d{4}-\d{2}$/.test(month)
-    ? month.slice(0, 4)
-    : String(new Date().getFullYear());
+    ? Number(month.slice(0, 4))
+    : new Date().getFullYear();
   const initialMonthNum = /^\d{4}-\d{2}$/.test(month)
     ? month.slice(5, 7)
     : "01";
-  const [yearInput, setYearInput] = useState(initialYear);
+  const [selectedYear, setSelectedYear] = useState(initialYear);
   const [selectedMonthNum, setSelectedMonthNum] = useState(initialMonthNum);
   const [email, setEmail] = useState(defaultEmail || "");
   const [busy, setBusy] = useState(false);
@@ -65,15 +73,33 @@ export function MonthlyReportEmailModal({
 
   useEffect(() => {
     if (/^\d{4}-\d{2}$/.test(month)) {
-      setYearInput(month.slice(0, 4));
+      setSelectedYear(Number(month.slice(0, 4)));
       setSelectedMonthNum(month.slice(5, 7));
     }
   }, [month]);
 
-  const validYear = /^(19|20)\d{2}$/.test(yearInput.trim());
-  const selectedMonth = validYear
-    ? `${yearInput.trim()}-${selectedMonthNum}`
-    : month;
+  const yearOptions = useMemo(() => {
+    let minYear = 2000;
+    let maxYear = Math.max(2040, initialYear + 10);
+    if (selectedYear < minYear) minYear = selectedYear;
+    if (selectedYear > maxYear) maxYear = selectedYear;
+    for (const b of bills) {
+      if (b.month && /^\d{4}-\d{2}$/.test(b.month)) {
+        const y = Number(b.month.slice(0, 4));
+        if (y < minYear) minYear = y;
+        if (y > maxYear) maxYear = y;
+      }
+    }
+    const list: number[] = [];
+    for (let y = maxYear; y >= minYear; y--) {
+      list.push(y);
+    }
+    return list;
+  }, [bills, initialYear, selectedYear]);
+
+  const minSelectableYear = yearOptions[yearOptions.length - 1] ?? 2000;
+  const maxSelectableYear = yearOptions[0] ?? 2040;
+  const selectedMonth = `${selectedYear}-${selectedMonthNum}`;
 
   const reportBills = bills.filter(
     (b) =>
@@ -108,10 +134,6 @@ export function MonthlyReportEmailModal({
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    if (!validYear) {
-      setError("Escribe un año válido de 4 dígitos (entre 1900 y 2099).");
-      return;
-    }
     setBusy(true);
     setError("");
     try {
@@ -132,10 +154,6 @@ export function MonthlyReportEmailModal({
   }
 
   async function handleDownload() {
-    if (!validYear) {
-      setError("Escribe un año válido de 4 dígitos (entre 1900 y 2099).");
-      return;
-    }
     setDownloading(true);
     setError("");
     try {
@@ -208,25 +226,74 @@ export function MonthlyReportEmailModal({
             </Field>
             <Field
               label="Año del reporte"
-              hint="Escribe libremente el año que quieras (ej. 2023)."
+              hint="Usa las flechas o desplaza la lista para elegir el año."
             >
-              <input
-                type="number"
-                aria-label="Año del reporte mensual"
-                min={1900}
-                max={2099}
-                step={1}
-                inputMode="numeric"
-                value={yearInput}
-                onChange={(e) => {
-                  setYearInput(e.target.value.replace(/\D/g, "").slice(0, 4));
-                  setLastSent(null);
-                  setError("");
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "38px minmax(0, 1fr) 38px",
+                  gap: 6,
+                  alignItems: "center",
                 }}
-                placeholder="2026"
-                required
-                disabled={busy || downloading}
-              />
+              >
+                <button
+                  type="button"
+                  className="button outline-green"
+                  aria-label="Año anterior"
+                  disabled={
+                    busy || downloading || selectedYear <= minSelectableYear
+                  }
+                  onClick={() => {
+                    setSelectedYear((y) => Math.max(minSelectableYear, y - 1));
+                    setLastSent(null);
+                    setError("");
+                  }}
+                  style={{
+                    padding: 0,
+                    height: 42,
+                    justifyContent: "center",
+                  }}
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <select
+                  aria-label="Año del reporte mensual"
+                  value={String(selectedYear)}
+                  onChange={(e) => {
+                    setSelectedYear(Number(e.target.value));
+                    setLastSent(null);
+                    setError("");
+                  }}
+                  disabled={busy || downloading}
+                  style={{ textAlign: "center", fontWeight: 600 }}
+                >
+                  {yearOptions.map((y) => (
+                    <option key={y} value={String(y)}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="button outline-green"
+                  aria-label="Año siguiente"
+                  disabled={
+                    busy || downloading || selectedYear >= maxSelectableYear
+                  }
+                  onClick={() => {
+                    setSelectedYear((y) => Math.min(maxSelectableYear, y + 1));
+                    setLastSent(null);
+                    setError("");
+                  }}
+                  style={{
+                    padding: 0,
+                    height: 42,
+                    justifyContent: "center",
+                  }}
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
             </Field>
           </div>
           <Field
