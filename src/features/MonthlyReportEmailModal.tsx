@@ -4,6 +4,21 @@ import { Modal, Field, FormError, Submit } from "../components/ui";
 import { api, send, dateTime } from "../lib/api";
 import type { Bill, EmailReportRecord } from "../types";
 
+const MONTH_NAMES = [
+  ["01", "Enero"],
+  ["02", "Febrero"],
+  ["03", "Marzo"],
+  ["04", "Abril"],
+  ["05", "Mayo"],
+  ["06", "Junio"],
+  ["07", "Julio"],
+  ["08", "Agosto"],
+  ["09", "Septiembre"],
+  ["10", "Octubre"],
+  ["11", "Noviembre"],
+  ["12", "Diciembre"],
+] as const;
+
 const formatMonthLabel = (ym: string) => {
   if (!/^\d{4}-\d{2}$/.test(ym)) return ym;
   const raw = new Intl.DateTimeFormat("es-PE", {
@@ -45,23 +60,37 @@ export function MonthlyReportEmailModal({
     setSelectedMonth(month);
   }, [month]);
 
-  const monthOptions = useMemo(() => {
-    const set = new Set<string>();
+  const yearOptions = useMemo(() => {
     const baseYear = /^\d{4}-\d{2}$/.test(month)
       ? Number(month.slice(0, 4))
       : new Date().getFullYear();
-    for (let m = 1; m <= 12; m++) {
-      set.add(`${baseYear}-${String(m).padStart(2, "0")}`);
+    let minYear = Math.min(2020, baseYear - 5);
+    let maxYear = baseYear + 2;
+    if (/^\d{4}-\d{2}$/.test(selectedMonth)) {
+      const sy = Number(selectedMonth.slice(0, 4));
+      if (sy < minYear) minYear = sy;
+      if (sy > maxYear) maxYear = sy;
     }
-    if (/^\d{4}-\d{2}$/.test(month)) set.add(month);
-    if (/^\d{4}-\d{2}$/.test(selectedMonth)) set.add(selectedMonth);
     for (const b of bills) {
       if (b.month && /^\d{4}-\d{2}$/.test(b.month)) {
-        set.add(b.month);
+        const by = Number(b.month.slice(0, 4));
+        if (by < minYear) minYear = by;
+        if (by > maxYear) maxYear = by;
       }
     }
-    return [...set].sort((a, b) => b.localeCompare(a));
+    const years: string[] = [];
+    for (let y = maxYear; y >= minYear; y--) {
+      years.push(String(y));
+    }
+    return years;
   }, [bills, month, selectedMonth]);
+
+  const selectedYear = /^\d{4}-\d{2}$/.test(selectedMonth)
+    ? selectedMonth.slice(0, 4)
+    : String(new Date().getFullYear());
+  const selectedMonthNum = /^\d{4}-\d{2}$/.test(selectedMonth)
+    ? selectedMonth.slice(5, 7)
+    : "01";
 
   const reportBills = bills.filter(
     (b) =>
@@ -158,27 +187,56 @@ export function MonthlyReportEmailModal({
         </div>
 
         <form onSubmit={handleSend} className="email-report-form">
-          <Field
-            label="Mes del reporte mensual"
-            hint="Elige el periodo que deseas incluir en el PDF (se actualizan los totales automáticamente)."
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(0, 1.3fr) minmax(0, 1fr)",
+              gap: 12,
+            }}
           >
-            <select
-              aria-label="Mes del reporte mensual"
-              value={selectedMonth}
-              onChange={(e) => {
-                setSelectedMonth(e.target.value);
-                setLastSent(null);
-                setError("");
-              }}
-              disabled={busy || downloading}
+            <Field
+              label="Mes del reporte"
+              hint="Elige el mes del periodo."
             >
-              {monthOptions.map((ym) => (
-                <option key={ym} value={ym}>
-                  {formatMonthLabel(ym)}
-                </option>
-              ))}
-            </select>
-          </Field>
+              <select
+                aria-label="Mes del reporte mensual"
+                value={selectedMonthNum}
+                onChange={(e) => {
+                  setSelectedMonth(`${selectedYear}-${e.target.value}`);
+                  setLastSent(null);
+                  setError("");
+                }}
+                disabled={busy || downloading}
+              >
+                {MONTH_NAMES.map(([num, name]) => (
+                  <option key={num} value={num}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="Año del reporte"
+              hint="Puedes elegir cualquier año (ej. 2023, 2024, 2026)."
+            >
+              <select
+                aria-label="Año del reporte mensual"
+                value={selectedYear}
+                onChange={(e) => {
+                  setSelectedMonth(`${e.target.value}-${selectedMonthNum}`);
+                  setLastSent(null);
+                  setError("");
+                }}
+                disabled={busy || downloading}
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
           <Field
             label="Correo destinatario para el reporte mensual en PDF"
             hint="Se adjunta automáticamente el archivo PDF generado del periodo seleccionado."
