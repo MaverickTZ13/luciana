@@ -544,7 +544,7 @@ export function App() {
           notify={notify}
         />
       ) : null}
-      {page === "suppliers" ? (
+      {page === "suppliers" && user.role === "assistant" ? (
         <Suppliers
           standalone
           items={suppliers}

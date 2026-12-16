@@ -123,6 +123,7 @@ export function Suppliers({
 
   return (
     <div className="settings-grid">
+      {user.role === "assistant" ? (
       <section className="panel full-span">
         <div className="panel-title">
           <h2>
@@ -186,6 +187,7 @@ export function Suppliers({
           </div>
         </form>
       </section>
+      ) : null}
 
       <section className="panel full-span">
         <div className="panel-title">

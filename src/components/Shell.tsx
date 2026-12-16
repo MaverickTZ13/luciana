@@ -21,7 +21,12 @@ export const nav = [
     assistantLabel: "Vouchers observados",
     icon: ShieldCheck,
   },
-  { id: "suppliers", label: "Proveedores y entidades", icon: Building2 },
+  {
+    id: "suppliers",
+    label: "Proveedores y entidades",
+    icon: Building2,
+    assistantOnly: true,
+  },
   { id: "cards", label: "Tarjetas y billeteras", icon: CreditCard, ownerOnly: true },
   { id: "loans", label: "Préstamos", icon: Landmark },
   { id: "cash", label: "Control de efectivo", icon: Banknote },
@@ -30,7 +35,11 @@ export const nav = [
 ];
 export function navigation(user: User) {
   return nav
-    .filter((item) => !item.ownerOnly || user.role === "owner")
+    .filter(
+      (item) =>
+        (!item.ownerOnly || user.role === "owner") &&
+        (!item.assistantOnly || user.role === "assistant"),
+    )
     .map((item) => ({
       ...item,
       label:
