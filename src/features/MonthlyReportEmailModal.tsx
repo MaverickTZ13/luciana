@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Mail, FileText, Download, CheckCircle2, ExternalLink } from "lucide-react";
 import { Modal, Field, FormError, Submit } from "../components/ui";
 import { api, send, dateTime } from "../lib/api";
@@ -42,7 +42,14 @@ export function MonthlyReportEmailModal({
   onClose: () => void;
   notify: (message: string) => void;
 }) {
-  const [selectedMonth, setSelectedMonth] = useState(month);
+  const initialYear = /^\d{4}-\d{2}$/.test(month)
+    ? month.slice(0, 4)
+    : String(new Date().getFullYear());
+  const initialMonthNum = /^\d{4}-\d{2}$/.test(month)
+    ? month.slice(5, 7)
+    : "01";
+  const [yearInput, setYearInput] = useState(initialYear);
+  const [selectedMonthNum, setSelectedMonthNum] = useState(initialMonthNum);
   const [email, setEmail] = useState(defaultEmail || "");
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -57,40 +64,16 @@ export function MonthlyReportEmailModal({
   } | null>(null);
 
   useEffect(() => {
-    setSelectedMonth(month);
+    if (/^\d{4}-\d{2}$/.test(month)) {
+      setYearInput(month.slice(0, 4));
+      setSelectedMonthNum(month.slice(5, 7));
+    }
   }, [month]);
 
-  const yearOptions = useMemo(() => {
-    const baseYear = /^\d{4}-\d{2}$/.test(month)
-      ? Number(month.slice(0, 4))
-      : new Date().getFullYear();
-    let minYear = Math.min(2020, baseYear - 5);
-    let maxYear = baseYear + 2;
-    if (/^\d{4}-\d{2}$/.test(selectedMonth)) {
-      const sy = Number(selectedMonth.slice(0, 4));
-      if (sy < minYear) minYear = sy;
-      if (sy > maxYear) maxYear = sy;
-    }
-    for (const b of bills) {
-      if (b.month && /^\d{4}-\d{2}$/.test(b.month)) {
-        const by = Number(b.month.slice(0, 4));
-        if (by < minYear) minYear = by;
-        if (by > maxYear) maxYear = by;
-      }
-    }
-    const years: string[] = [];
-    for (let y = maxYear; y >= minYear; y--) {
-      years.push(String(y));
-    }
-    return years;
-  }, [bills, month, selectedMonth]);
-
-  const selectedYear = /^\d{4}-\d{2}$/.test(selectedMonth)
-    ? selectedMonth.slice(0, 4)
-    : String(new Date().getFullYear());
-  const selectedMonthNum = /^\d{4}-\d{2}$/.test(selectedMonth)
-    ? selectedMonth.slice(5, 7)
-    : "01";
+  const validYear = /^(19|20)\d{2}$/.test(yearInput.trim());
+  const selectedMonth = validYear
+    ? `${yearInput.trim()}-${selectedMonthNum}`
+    : month;
 
   const reportBills = bills.filter(
     (b) =>
@@ -125,6 +108,10 @@ export function MonthlyReportEmailModal({
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
+    if (!validYear) {
+      setError("Escribe un año válido de 4 dígitos (entre 1900 y 2099).");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -145,6 +132,10 @@ export function MonthlyReportEmailModal({
   }
 
   async function handleDownload() {
+    if (!validYear) {
+      setError("Escribe un año válido de 4 dígitos (entre 1900 y 2099).");
+      return;
+    }
     setDownloading(true);
     setError("");
     try {
@@ -202,7 +193,7 @@ export function MonthlyReportEmailModal({
                 aria-label="Mes del reporte mensual"
                 value={selectedMonthNum}
                 onChange={(e) => {
-                  setSelectedMonth(`${selectedYear}-${e.target.value}`);
+                  setSelectedMonthNum(e.target.value);
                   setLastSent(null);
                   setError("");
                 }}
@@ -217,24 +208,25 @@ export function MonthlyReportEmailModal({
             </Field>
             <Field
               label="Año del reporte"
-              hint="Puedes elegir cualquier año (ej. 2023, 2024, 2026)."
+              hint="Escribe libremente el año que quieras (ej. 2023)."
             >
-              <select
+              <input
+                type="number"
                 aria-label="Año del reporte mensual"
-                value={selectedYear}
+                min={1900}
+                max={2099}
+                step={1}
+                inputMode="numeric"
+                value={yearInput}
                 onChange={(e) => {
-                  setSelectedMonth(`${e.target.value}-${selectedMonthNum}`);
+                  setYearInput(e.target.value.replace(/\D/g, "").slice(0, 4));
                   setLastSent(null);
                   setError("");
                 }}
+                placeholder="2026"
+                required
                 disabled={busy || downloading}
-              >
-                {yearOptions.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
           </div>
           <Field
