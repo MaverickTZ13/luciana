@@ -1,8 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Mail, FileText, Download, CheckCircle2, ExternalLink } from "lucide-react";
 import { Modal, Field, FormError, Submit } from "../components/ui";
 import { api, send, dateTime } from "../lib/api";
 import type { Bill, EmailReportRecord } from "../types";
+
+const formatMonthLabel = (ym: string) => {
+  if (!/^\d{4}-\d{2}$/.test(ym)) return ym;
+  const raw = new Intl.DateTimeFormat("es-PE", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${ym}-15T12:00:00Z`));
+  return `${raw.charAt(0).toUpperCase() + raw.slice(1)} (${ym})`;
+};
 
 export function MonthlyReportEmailModal({
   month,
@@ -17,6 +27,7 @@ export function MonthlyReportEmailModal({
   onClose: () => void;
   notify: (message: string) => void;
 }) {
+  const [selectedMonth, setSelectedMonth] = useState(month);
   const [email, setEmail] = useState(defaultEmail || "");
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -30,12 +41,36 @@ export function MonthlyReportEmailModal({
     sender: string;
   } | null>(null);
 
+  useEffect(() => {
+    setSelectedMonth(month);
+  }, [month]);
+
+  const monthOptions = useMemo(() => {
+    const set = new Set<string>();
+    const baseYear = /^\d{4}-\d{2}$/.test(month)
+      ? Number(month.slice(0, 4))
+      : new Date().getFullYear();
+    for (let m = 1; m <= 12; m++) {
+      set.add(`${baseYear}-${String(m).padStart(2, "0")}`);
+    }
+    if (/^\d{4}-\d{2}$/.test(month)) set.add(month);
+    if (/^\d{4}-\d{2}$/.test(selectedMonth)) set.add(selectedMonth);
+    for (const b of bills) {
+      if (b.month && /^\d{4}-\d{2}$/.test(b.month)) {
+        set.add(b.month);
+      }
+    }
+    return [...set].sort((a, b) => b.localeCompare(a));
+  }, [bills, month, selectedMonth]);
+
   const reportBills = bills.filter(
-    (b) => b.month === month || (b.month < month && b.status !== "Pagado"),
+    (b) =>
+      b.month === selectedMonth ||
+      (b.month < selectedMonth && b.status !== "Pagado"),
   );
   const paidCount = reportBills.filter((b) => b.status === "Pagado").length;
   const prevUnpaidCount = reportBills.filter(
-    (b) => b.month < month && b.status !== "Pagado",
+    (b) => b.month < selectedMonth && b.status !== "Pagado",
   ).length;
   const unpaidMonthCount = reportBills.length - paidCount - prevUnpaidCount;
 
@@ -66,11 +101,13 @@ export function MonthlyReportEmailModal({
     try {
       const res = await send<{ ok: boolean; report: EmailReportRecord }>(
         "/reports/send-email",
-        { month, email: email.trim() },
+        { month: selectedMonth, email: email.trim() },
       );
       setLastSent(res.report);
       setHistory((prev) => [res.report, ...prev.filter((x) => x.id !== res.report.id)]);
-      notify(`Reporte mensual PDF (${month}) enviado a ${res.report.email}.`);
+      notify(
+        `Reporte mensual PDF (${selectedMonth}) enviado a ${res.report.email}.`,
+      );
     } catch (err) {
       setError((err as Error).message || "No se pudo enviar el reporte PDF.");
     } finally {
@@ -83,7 +120,7 @@ export function MonthlyReportEmailModal({
     setError("");
     try {
       const { downloadPaymentSummary } = await import("../lib/payment-summary");
-      await downloadPaymentSummary(reportBills, month);
+      await downloadPaymentSummary(reportBills, selectedMonth);
     } catch (err) {
       setError((err as Error).message || "No se pudo descargar el PDF.");
     } finally {
@@ -93,7 +130,7 @@ export function MonthlyReportEmailModal({
 
   return (
     <Modal
-      title={`Reporte mensual PDF · ${month}`}
+      title={`Reporte mensual PDF · ${selectedMonth}`}
       onClose={onClose}
       busy={busy || downloading}
       wide
@@ -102,7 +139,8 @@ export function MonthlyReportEmailModal({
         <div className="notice">
           <strong>Incluye pagadas y no pagadas del mes + vencidas de otros meses</strong>
           <p>
-            Este reporte PDF correspondiente a <strong>{month}</strong> incluye:{" "}
+            Este reporte PDF correspondiente a{" "}
+            <strong>{formatMonthLabel(selectedMonth)}</strong> incluye:{" "}
             <b>{paidCount}</b> pagadas del mes, <b>{unpaidMonthCount}</b> no
             pagadas del mes y <b>{prevUnpaidCount}</b> vencidas/sin pagar de
             meses anteriores ({reportBills.length} obligaciones en total).
@@ -120,6 +158,27 @@ export function MonthlyReportEmailModal({
         </div>
 
         <form onSubmit={handleSend} className="email-report-form">
+          <Field
+            label="Mes del reporte mensual"
+            hint="Elige el periodo que deseas incluir en el PDF (se actualizan los totales automáticamente)."
+          >
+            <select
+              aria-label="Mes del reporte mensual"
+              value={selectedMonth}
+              onChange={(e) => {
+                setSelectedMonth(e.target.value);
+                setLastSent(null);
+                setError("");
+              }}
+              disabled={busy || downloading}
+            >
+              {monthOptions.map((ym) => (
+                <option key={ym} value={ym}>
+                  {formatMonthLabel(ym)}
+                </option>
+              ))}
+            </select>
+          </Field>
           <Field
             label="Correo destinatario para el reporte mensual en PDF"
             hint="Se adjunta automáticamente el archivo PDF generado del periodo seleccionado."
@@ -142,11 +201,13 @@ export function MonthlyReportEmailModal({
               onClick={() => void handleDownload()}
             >
               <Download size={16} />
-              {downloading ? "Generando PDF…" : "Descargar PDF ahora"}
+              {downloading
+                ? "Generando PDF…"
+                : `Descargar PDF (${selectedMonth})`}
             </button>
             <Submit busy={busy}>
               <Mail size={16} />
-              Enviar reporte PDF al correo
+              Enviar reporte PDF ({selectedMonth})
             </Submit>
           </div>
         </form>
