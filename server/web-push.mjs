@@ -235,7 +235,9 @@ export function buildDueTodayPushPayload(dueTodayBills, date) {
 }
 
 export const PUSH_REMINDER_INTERVAL_MS = 10 * 60 * 1000;
-const CRON_INTERVAL_THRESHOLD_MS = 10 * 60 * 1000;
+// 15s tolerance absorbs Cloudflare cron jitter (e.g. 599.6s instead of 600.0s)
+// so reminders fire right at minute 10 instead of slipping to minute 11.
+const CRON_INTERVAL_THRESHOLD_MS = 9 * 60 * 1000 + 45 * 1000;
 
 export async function dispatchDueTodayPush(
   db,
