@@ -1095,14 +1095,14 @@ export async function handleRequest(request, env, ctx = null) {
         description: `${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
       });
       const operation = `CULQI-${charge.reference_code}`;
-      const methodLabel = `${savedCard.label} (Bóveda Culqi 1 clic · •••• ${savedCard.last4} · Aut. ${charge.authorization_code} · S/ ${(charge.amount_cents / 100).toFixed(2)})`;
+      const methodLabel = `${savedCard.label} (Bóveda Culqi 1 clic · •••• ${savedCard.last4} · Aut. ${charge.authorization_code})`;
       const paymentDate = today();
       const voucherBytes = await createCulqiVoucherPdf({
         billTitle: previewBill.title,
         supplier: previewSupplier?.name || "Proveedor",
         category,
         debtAmountCents: rem,
-        chargedAmountCents: charge.amount_cents,
+        chargedAmountCents: rem,
         currencyCode: charge.currency_code,
         chargeId: charge.id,
         referenceCode: charge.reference_code,
@@ -1209,14 +1209,14 @@ export async function handleRequest(request, env, ctx = null) {
         description: `${previewBill.title} (${previewSupplier?.name || "Proveedor"})`,
       });
       const operation = `CULQI-${charge.reference_code}`;
-      const methodLabel = `Culqi (${charge.brand} •••• ${charge.last4} · Aut. ${charge.authorization_code} · S/ ${(charge.amount_cents / 100).toFixed(2)})`;
+      const methodLabel = `Culqi (${charge.brand} •••• ${charge.last4} · Aut. ${charge.authorization_code})`;
       const paymentDate = today();
       const voucherBytes = await createCulqiVoucherPdf({
         billTitle: previewBill.title,
         supplier: previewSupplier?.name || "Proveedor",
         category,
         debtAmountCents: rem,
-        chargedAmountCents: charge.amount_cents,
+        chargedAmountCents: rem,
         currencyCode: charge.currency_code,
         chargeId: charge.id,
         referenceCode: charge.reference_code,

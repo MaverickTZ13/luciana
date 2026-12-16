@@ -509,21 +509,21 @@ export async function createCulqiVoucherPdf({
     font: bold,
     color: culqiTeal,
   });
-  page.drawText(clean("Importe cobrado en Culqi"), {
+  page.drawText(clean("Importe pagado"), {
     x: margin + 14,
     y: boxTop - 48,
     size: 9,
     font,
     color: muted,
   });
-  page.drawText(clean(formatPen(chargedAmountCents)), {
+  page.drawText(clean(formatPen(debtAmountCents ?? chargedAmountCents)), {
     x: margin + 14,
     y: boxTop - 78,
     size: 24,
     font: bold,
     color: culqiNavy,
   });
-  const debtLabel = `Deuda liquidada: ${formatPen(debtAmountCents)}`;
+  const debtLabel = "Pago total confirmado";
   const debtW = bold.widthOfTextAtSize(clean(debtLabel), 9.5);
   page.drawText(clean(debtLabel), {
     x: width - margin - 14 - debtW,
