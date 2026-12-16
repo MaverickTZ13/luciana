@@ -79,7 +79,7 @@ export function MonthlyReportEmailModal({
   }, [month]);
 
   const yearOptions = useMemo(() => {
-    let minYear = 2000;
+    let minYear = 1900;
     let maxYear = Math.max(2040, initialYear + 10);
     if (selectedYear < minYear) minYear = selectedYear;
     if (selectedYear > maxYear) maxYear = selectedYear;
@@ -97,7 +97,7 @@ export function MonthlyReportEmailModal({
     return list;
   }, [bills, initialYear, selectedYear]);
 
-  const minSelectableYear = yearOptions[yearOptions.length - 1] ?? 2000;
+  const minSelectableYear = yearOptions[yearOptions.length - 1] ?? 1900;
   const maxSelectableYear = yearOptions[0] ?? 2040;
   const selectedMonth = `${selectedYear}-${selectedMonthNum}`;
 
