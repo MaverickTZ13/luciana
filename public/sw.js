@@ -90,16 +90,25 @@ self.addEventListener("push", (event) => {
   const body =
     data.body || "Tienes una obligación que vence hoy en Luciana Gestión de Pagos.";
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: "/favicon.svg",
-      badge: "/favicon.svg",
-      tag: "luciana-due-today",
-      renotify: true,
-      requireInteraction: true,
-      vibrate: [200, 100, 200],
-      data: { url: data.url || "/" },
-    }),
+    self.registration
+      .getNotifications()
+      .then((existing) => {
+        for (const n of existing) {
+          if (!n.tag || n.tag.startsWith("luciana-")) {
+            n.close();
+          }
+        }
+        return self.registration.showNotification(title, {
+          body,
+          icon: "/favicon.svg",
+          badge: "/favicon.svg",
+          tag: "luciana-due-today",
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [200, 100, 200],
+          data: { url: data.url || "/" },
+        });
+      }),
   );
 });
 
