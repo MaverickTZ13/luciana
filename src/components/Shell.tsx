@@ -9,6 +9,7 @@ import {
   BarChart3,
   ShieldCheck,
   CreditCard,
+  Building2,
 } from "lucide-react";
 import { Brand } from "./ui";
 import type { User } from "../types";
@@ -20,6 +21,7 @@ export const nav = [
     assistantLabel: "Vouchers observados",
     icon: ShieldCheck,
   },
+  { id: "suppliers", label: "Proveedores y entidades", icon: Building2 },
   { id: "cards", label: "Tarjetas y billeteras", icon: CreditCard, ownerOnly: true },
   { id: "loans", label: "Préstamos", icon: Landmark },
   { id: "cash", label: "Control de efectivo", icon: Banknote },

@@ -25,6 +25,7 @@ import { BillDetail } from "./features/BillDetail";
 import { BillForm, SupplierForm } from "./features/EntityForms";
 import { SettingsView } from "./features/SettingsView";
 import { PaymentMethodsSettings } from "./features/PaymentMethodsSettings";
+import { Suppliers } from "./features/Management";
 import { api, send, setCsrf, shortDate, ApiError } from "./lib/api";
 import {
   registerNotificationWorker,
@@ -316,7 +317,8 @@ export function App() {
         : "Registra recibos y pagos desde la lista mensual.",
     bills: "Controla cada obligación, desde el pendiente hasta su comprobante.",
     templates: "Una lista que recuerda por ti, todos los meses.",
-    suppliers: "Toda la información que necesitas para pagar bien.",
+    suppliers:
+      "Crea nuevos proveedores o entidades; aparecerán automáticamente en el selector al registrar nuevas deudas.",
     history: "Cada movimiento queda registrado.",
     settings:
       user.role === "owner"
@@ -539,6 +541,24 @@ export function App() {
           user={user}
           onChanged={() => void refresh()}
           onSelect={setSelected}
+          notify={notify}
+        />
+      ) : null}
+      {page === "suppliers" ? (
+        <Suppliers
+          standalone
+          items={suppliers}
+          user={user}
+          onNew={() => setEditor({ type: "supplier" })}
+          onEdit={(supplier) => setEditor({ type: "supplier", supplier })}
+          onCreated={(supplier) => {
+            setSuppliers((previous) =>
+              [...previous.filter((s) => s.id !== supplier.id), supplier].sort(
+                (a, b) => a.name.localeCompare(b.name),
+              ),
+            );
+            void refresh();
+          }}
           notify={notify}
         />
       ) : null}
